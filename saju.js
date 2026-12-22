@@ -369,6 +369,7 @@ const LUNAR_BASE_YEAR = 1900;
       if (sEl === lacking) score += 10; else if (sEl === excess) score -= 6;
       if (bEl === lacking) score += 6; else if (bEl === excess) score -= 4;
       score = clamp(Math.round(score + noise), 22, 96);
+      var yStart = saju.solar.y + startAge + i * 10;
       list.push({
         i: i, n: idx,
         stem: stem, branch: branch,
@@ -376,6 +377,7 @@ const LUNAR_BASE_YEAR = 1900;
         stemTG: stemTG, branchTG: branchTG,
         stemEl: sEl, branchEl: bEl,
         ageStart: startAge + i * 10, ageEnd: startAge + i * 10 + 9,
+        yearStart: yStart, yearEnd: yStart + 9,
         score: score, highlight: null
       });
     }
@@ -396,6 +398,10 @@ const LUNAR_BASE_YEAR = 1900;
       curIdx = age < startAge ? -1 : Math.floor((age - startAge) / 10);
       if (curIdx > list.length - 1) curIdx = list.length - 1;
     }
+    var curD = (curIdx >= 0 && curIdx < list.length) ? list[curIdx] : null;
+    var nextD = (curIdx + 1 >= 0 && curIdx + 1 < list.length) ? list[curIdx + 1] : null;
+    var todayYear = todayYMD ? +todayYMD.slice(0, 4) : null;
+    var yearsToNext = (curD && todayYear != null) ? Math.max(0, curD.yearEnd + 1 - todayYear) : null;
     return {
       forward: forward, directionLabel: forward ? '순행' : '역행',
       yangYear: yangYear,
@@ -403,6 +409,11 @@ const LUNAR_BASE_YEAR = 1900;
       approx: !saju.hasTime,
       boundaryTermDays: Math.round(days * 10) / 10,
       currentAge: age, currentIndex: curIdx,
+      currentYearStart: curD ? curD.yearStart : null,
+      currentYearEnd: curD ? curD.yearEnd : null,
+      nextChangeYear: curD ? curD.yearEnd + 1 : (list[0] ? list[0].yearStart : null),
+      yearsToNextChange: yearsToNext,
+      nextDaeun: nextD ? { i: nextD.i, hanja: nextD.hanja, ko: nextD.ko, yearStart: nextD.yearStart, yearEnd: nextD.yearEnd, ageStart: nextD.ageStart, ageEnd: nextD.ageEnd, stemTG: nextD.stemTG } : null,
       list: list
     };
   }
@@ -443,6 +454,8 @@ const LUNAR_BASE_YEAR = 1900;
     var lacking = sajuLite.elements.lacking, excess = sajuLite.elements.excess;
     var rel = relationOf(t.stemEl, dmEl);
     var relBr = relationOf(t.branchEl, dmEl);
+    var todayTG = tenGod(dmStem, t.day.stem);
+    var todayBranchTG = tenGod(dmStem, HIDDEN[t.day.branch][0]);
 
     var W = { '재성': 12, '식상': 6, '인성': 8, '비겁': 0, '관성': -6 };
     var rng = makeRng(sajuLite.solar.ymd + '|' + todayYMD);
@@ -492,11 +505,26 @@ const LUNAR_BASE_YEAR = 1900;
       direction: el.direction
     };
 
+    /* v2: 오늘의 한 줄 명리 근거 (일간 × 오늘 일진 십성) */
+    var stT = strength(sajuLite);
+    var ysT = yongsin(sajuLite, stT);
+    var DV = root.WF.DataV2 || {};
+    var stance;
+    if (t.stemEl === ysT.yongEl) stance = '오늘 일진의 기운이 용신과 같아, 내게 힘이 실리는 날이에요.';
+    else if (t.stemEl === ysT.heeEl) stance = '오늘 일진의 기운이 희신과 같아, 편하게 받쳐 주는 날이에요.';
+    else if (t.stemEl === ysT.giEl) stance = '오늘 일진의 기운이 기신과 겹쳐요. 지출과 무리한 결정은 한 박자 쉬어 가세요.';
+    else stance = '오늘 일진의 기운은 용신과 기신 사이의 무난한 흐름이에요.';
+
     return {
       today: t, weekday: weekdayKo(t.y, t.m, t.d),
       dateText: t.y + '년 ' + t.m + '월 ' + t.d + '일 ' + weekdayKo(t.y, t.m, t.d),
       score: score, tier: tier, summary: summary,
       relation: rel, relationBranch: relBr,
+      todayTG: todayTG, todayBranchTG: todayBranchTG,
+      dayStemHanja: STEMS[t.day.stem], dayStemKo: STEM_KO[t.day.stem] + EL_NAME[STEM_EL[t.day.stem]],
+      reason: (DV.TODAY_REASON && DV.TODAY_REASON[todayTG]) || '',
+      reasonBranch: (DV.TODAY_REASON && DV.TODAY_REASON[todayBranchTG]) || '',
+      stance: stance,
       lines: { incoming: incoming, caution: caution, tip: tip },
       good: good, avoid: avoid,
       timing: timing, bestSlot: bestSlot,
@@ -557,6 +585,376 @@ const LUNAR_BASE_YEAR = 1900;
     };
   }
 
+  /* ═════════════════════ v2.0 심층 분석 엔진 ═════════════════════ */
+  function genOf(el) { for (var e = 0; e < 5; e++) { if (GEN[e] === el) return e; } return -1; }
+  function ctrlOf(el) { for (var e = 0; e < 5; e++) { if (CTRL[e] === el) return e; } return -1; }
+  function groupOfTG(tg) {
+    if (tg === '비견' || tg === '겁재') return '비겁';
+    if (tg === '식신' || tg === '상관') return '식상';
+    if (tg === '편재' || tg === '정재') return '재성';
+    if (tg === '편관' || tg === '정관') return '관성';
+    return '인성';
+  }
+
+  /* 십성 가중치 (천간 1.0, 지지 장간 본기 1.0 · 중기 0.45 · 여기 0.25) */
+  function tgPoints(saju) {
+    var dStem = saju.pillars.day.stem;
+    var cat = { '비겁': 0, '식상': 0, '재성': 0, '관성': 0, '인성': 0 };
+    var god = {};
+    function add(tg, w) { god[tg] = (god[tg] || 0) + w; cat[groupOfTG(tg)] += w; }
+    saju.list.forEach(function (p) {
+      add(p.stemTG, 1);
+      var hid = HIDDEN[p.branch], wts = [1, 0.45, 0.25];
+      for (var i = 0; i < hid.length; i++) add(tenGod(dStem, hid[i]), wts[i]);
+    });
+    return { cat: cat, god: god, dmEl: STEM_EL[dStem] };
+  }
+
+  /* 신강·신약: 월지 득령 + 일지 득지 + 천간·지지 득세 가중치 */
+  function strength(saju) {
+    var DV = root.WF.DataV2 || {};
+    var ST = DV.STRENGTH || {};
+    var dmStem = saju.pillars.day.stem;
+    var dmEl = STEM_EL[dmStem];
+    var inEl = genOf(dmEl);
+    var P = saju.pillars;
+    var hasHour = !!P.hour;
+    var W = hasHour
+      ? { ys: 8, yb: 12, ms: 12, mb: 28, db: 16, hs: 8, hb: 12 }
+      : { ys: 10, yb: 15, ms: 15, mb: 35, db: 25 };
+    function stemF(el) { return (el === dmEl || el === inEl) ? 1 : 0; }
+    function branchF(br) {
+      var hid = HIDDEN[br], zw = [1, 0.45, 0.25], s = 0, tw = 0;
+      for (var i = 0; i < hid.length; i++) { var w = zw[i] || 0.2; tw += w; if (STEM_EL[hid[i]] === dmEl || STEM_EL[hid[i]] === inEl) s += w; }
+      return tw ? s / tw : 0;
+    }
+    var parts = [], support = 0, total = 0;
+    function addPart(label, w, f) { parts.push({ label: label, weight: w, factor: Math.round(f * 100) / 100 }); total += w; support += w * f; }
+    addPart('연간', W.ys, stemF(P.year.stemEl));
+    addPart('연지', W.yb, branchF(P.year.branch));
+    addPart('월간', W.ms, stemF(P.month.stemEl));
+    addPart('월지', W.mb, branchF(P.month.branch));
+    addPart('일지', W.db, branchF(P.day.branch));
+    if (hasHour) { addPart('시간', W.hs, stemF(P.hour.stemEl)); addPart('시지', W.hb, branchF(P.hour.branch)); }
+    var pct = total ? Math.round(support / total * 100) : 0;
+    var keys = ['극신약', '신약', '중화', '신강', '극신강'];
+    var level = '중화';
+    for (var i = 0; i < keys.length; i++) { var s = ST[keys[i]]; if (s && pct >= s.min && pct <= s.max) { level = keys[i]; break; } }
+    function mainSupports(br) { var h = HIDDEN[br][0]; return STEM_EL[h] === dmEl || STEM_EL[h] === inEl; }
+    var deukryeong = mainSupports(P.month.branch);
+    var deukji = mainSupports(P.day.branch);
+    var spots = 0;
+    if (stemF(P.year.stemEl) > 0.5) spots++;
+    if (branchF(P.year.branch) > 0.5) spots++;
+    if (stemF(P.month.stemEl) > 0.5) spots++;
+    if (hasHour) { if (stemF(P.hour.stemEl) > 0.5) spots++; if (branchF(P.hour.branch) > 0.5) spots++; }
+    var rootCount = 0;
+    saju.list.forEach(function (p) { HIDDEN[p.branch].forEach(function (h) { if (STEM_EL[h] === dmEl) rootCount++; }); });
+    var sd = ST[level] || { summary: '', badge: '', advice: '', color: '#A9791F' };
+    return {
+      pct: pct, level: level, levelKey: level, summary: sd.summary, badge: sd.badge, advice: sd.advice, color: sd.color,
+      support: Math.round(support * 10) / 10, total: total, inEl: inEl, dmEl: dmEl,
+      deukryeong: deukryeong, deukji: deukji, deukse: spots >= 3, supportSpots: spots,
+      root: rootCount > 0, rootCount: rootCount, parts: parts
+    };
+  }
+
+  /* 조후: 출생 월지 계절의 한난조습 */
+  function climateOf(branch) {
+    var seasons = [
+      { idx: [11, 0, 1], el: 1, season: '겨울', note: '추운 겨울에 태어나 화(火)로 따뜻하게 덥혀 주는 기운이 필요해요.' },
+      { idx: [2, 3, 4], el: 1, season: '봄', note: '봄에 태어나 아직 남은 한기를 화(火)로 데워 주면 좋아요.' },
+      { idx: [5, 6, 7], el: 4, season: '여름', note: '더운 여름에 태어나 수(水)로 열을 식혀 주는 기운이 필요해요.' },
+      { idx: [8, 9, 10], el: 4, season: '가을', note: '건조한 가을에 태어나 수(水)로 윤택을 더해 주면 좋아요.' }
+    ];
+    for (var i = 0; i < seasons.length; i++) if (seasons[i].idx.indexOf(branch) !== -1) return seasons[i];
+    return seasons[0];
+  }
+
+  /* 용신·희신·기신 (억부 + 조후 반영) */
+  function yongsin(saju, st) {
+    var DV = root.WF.DataV2 || {};
+    var RD = DV.ROLE_DESC || {};
+    var dmEl = st.dmEl, inEl = st.inEl;
+    var sameEl = dmEl, outEl = GEN[dmEl], wealthEl = CTRL[dmEl], officerEl = ctrlOf(dmEl);
+    var pts = tgPoints(saju);
+    var cat = pts.cat;
+    var counts = saju.elements.counts;
+    var clim = climateOf(saju.pillars.month.branch);
+    var climateEl = clim.el;
+    var strong = st.level === '신강' || st.level === '극신강';
+    var weak = st.level === '신약' || st.level === '극신약';
+    var yongEl, heeEl, giEl, mode;
+    var reasons = [];
+    if (strong) {
+      mode = '억부';
+      if (cat['관성'] >= 1.2) { yongEl = officerEl; heeEl = wealthEl; }
+      else if (cat['식상'] >= 1.0) { yongEl = outEl; heeEl = wealthEl; }
+      else { yongEl = wealthEl; heeEl = outEl; }
+      giEl = (cat['인성'] >= cat['비겁']) ? inEl : sameEl;
+      reasons.push('일간이 ' + st.level + '(' + st.pct + '%)으로 기운이 넘쳐요. 그래서 나를 눌러 주거나 쓰임새로 흘려보내는 기운을 용신으로 잡았어요.');
+    } else if (weak) {
+      mode = '억부';
+      yongEl = inEl; heeEl = sameEl;
+      var drains = [['식상', outEl], ['재성', wealthEl], ['관성', officerEl]].sort(function (a, b) { return cat[b[0]] - cat[a[0]]; });
+      giEl = drains[0][1];
+      reasons.push('일간이 ' + st.level + '(' + st.pct + '%)으로 받쳐 주는 기운이 모자라요. 나를 생해 주는 인성과 나를 닮은 비겁을 용신·희신으로 잡았어요.');
+    } else {
+      mode = '조후';
+      if (counts[climateEl] <= 2) { yongEl = climateEl; }
+      else {
+        var minC = Math.min.apply(null, counts), cand = [];
+        for (var e = 0; e < 5; e++) if (counts[e] === minC) cand.push(e);
+        yongEl = cand.indexOf(climateEl) !== -1 ? climateEl : cand[0];
+      }
+      heeEl = genOf(yongEl);
+      giEl = saju.elements.excess;
+      reasons.push('일간이 중화(균형)라 어느 쪽으로도 치우치지 않았어요. 그래서 계절의 온도와 부족한 기운을 저울질해 용신을 잡았어요.');
+    }
+    function roleOf(el) {
+      if (el === sameEl) return '비겁';
+      if (el === outEl) return '식상';
+      if (el === wealthEl) return '재성';
+      if (el === officerEl) return '관성';
+      return '인성';
+    }
+    var yongRole = roleOf(yongEl), heeRole = roleOf(heeEl), giRole = roleOf(giEl);
+    var yN = EL_NAME[yongEl], hN = EL_NAME[heeEl], gN = EL_NAME[giEl];
+    if (strong) {
+      reasons.push('용신은 ' + yN + '(' + EL_HANJA[yongEl] + ') ' + yongRole + ' — ' + (RD[yongRole] || '') + ' 희신은 ' + hN + '(' + EL_HANJA[heeEl] + ') ' + heeRole + '으로, 용신을 받쳐 주는 기운이에요.');
+      reasons.push('반대로 내 기운을 더 불어 주는 ' + gN + '(' + EL_HANJA[giEl] + ') ' + giRole + '은 기신이에요. 이미 넘치는 쪽이라 더 키우지 않는 게 좋아요.');
+    } else if (weak) {
+      reasons.push('용신은 ' + yN + '(' + EL_HANJA[yongEl] + ') ' + yongRole + ' — ' + (RD[yongRole] || '') + ' 희신은 ' + hN + '(' + EL_HANJA[heeEl] + ') ' + heeRole + '으로, 용신과 함께 나를 받쳐 줘요.');
+      reasons.push('기신은 ' + gN + '(' + EL_HANJA[giEl] + ') ' + giRole + ' — 내 기운을 빼 가는 쪽이라, 이 기운이 들어오는 해에는 지출과 무리를 줄이는 게 좋아요.');
+    } else {
+      reasons.push('용신은 ' + yN + '(' + EL_HANJA[yongEl] + ') ' + yongRole + ' — ' + (RD[yongRole] || '') + ' 희신은 ' + hN + '(' + EL_HANJA[heeEl] + ') ' + heeRole + '으로, 용신을 도와주는 기운이에요.');
+      reasons.push('기신은 ' + gN + '(' + EL_HANJA[giEl] + ') ' + giRole + ' — 이미 파랗게 넘치는 기운이라 더 채우지 않는 게 좋아요.');
+    }
+    var climLine;
+    if (climateEl === yongEl || climateEl === heeEl) climLine = '출생 월은 ' + clim.season + ' — 조후로도 ' + EL_NAME[climateEl] + '(' + EL_HANJA[climateEl] + ')가 잘 맞아, 용신의 힘을 더해 줘요.';
+    else if (climateEl === giEl) climLine = '출생 월은 ' + clim.season + ' — 조후로 ' + EL_NAME[climateEl] + '(' + EL_HANJA[climateEl] + ')가 살짝 필요하지만 기신과 겹쳐요. 과하게 쓰지 말고 온기 정도로만 곁들이세요.';
+    else climLine = '출생 월은 ' + clim.season + ' — 조후로는 ' + EL_NAME[climateEl] + '(' + EL_HANJA[climateEl] + ')를 살짝 곁들이면 더 좋아요.';
+    reasons.push(climLine);
+    return {
+      mode: mode, strong: strong, weak: weak,
+      dmEl: dmEl, inEl: inEl, outEl: outEl, wealthEl: wealthEl, officerEl: officerEl, sameEl: sameEl,
+      yongEl: yongEl, heeEl: heeEl, giEl: giEl,
+      yongRole: yongRole, heeRole: heeRole, giRole: giRole,
+      climateEl: climateEl, climateSeason: clim.season, climateNote: clim.note,
+      summary: '용신 ' + yN + '(' + EL_HANJA[yongEl] + ') · 희신 ' + hN + '(' + EL_HANJA[heeEl] + ') · 기신 ' + gN + '(' + EL_HANJA[giEl] + ')',
+      reasons: reasons
+    };
+  }
+
+  /* 격국·십성 재물 패턴 */
+  function wealthPattern(saju, st, ys) {
+    var DV = root.WF.DataV2 || {};
+    var pts = tgPoints(saju);
+    var cat = pts.cat, god = pts.god;
+    var dStem = saju.pillars.day.stem;
+    var mb = saju.pillars.month.branch;
+    var geukGod = tenGod(dStem, HIDDEN[mb][0]);
+    var geukName = (DV.GEUKGUK_NAME && DV.GEUKGUK_NAME[geukGod]) || geukGod;
+    var total = 0;
+    ['비겁', '식상', '재성', '관성', '인성'].forEach(function (k) { total += cat[k]; });
+    var catPct = {};
+    ['비겁', '식상', '재성', '관성', '인성'].forEach(function (k) { catPct[k] = total ? Math.round(cat[k] / total * 100) : 0; });
+    var weak = st.level === '신약' || st.level === '극신약';
+    var patKey;
+    if (weak && cat['재성'] >= 1.5 && cat['재성'] >= cat['비겁'] + cat['인성']) patKey = '재다신약';
+    else if (cat['비겁'] >= 2.0 && cat['재성'] >= 1.0) patKey = '비겁쟁재';
+    else if (cat['식상'] >= 1.5 && cat['재성'] >= 0.9) patKey = '식상생재';
+    else if (cat['관성'] >= 1.2 && cat['인성'] >= 1.2) patKey = '관인상생';
+    else if (cat['재성'] >= 1.5 && (god['편재'] || 0) > 0 && (god['정재'] || 0) > 0) patKey = '재성혼잡';
+    else {
+      var map = { '비견': '건록격', '겁재': '양인격', '식신': '식신격', '상관': '상관격', '편재': '편재격', '정재': '정재격', '편관': '편관격', '정관': '정관격', '편인': '편인격', '정인': '정인격' };
+      patKey = map[geukGod] || '정재격';
+    }
+    var order = ['비겁', '식상', '재성', '관성', '인성'].slice().sort(function (a, b) { return cat[b] - cat[a]; });
+    return {
+      geukGod: geukGod, geukName: geukName, patKey: patKey,
+      pattern: (DV.PATTERNS && DV.PATTERNS[patKey]) || null,
+      cat: cat, catPct: catPct, god: god, strongest: order[0], order: order
+    };
+  }
+
+  /* 향후 10년 세운 (2027~2036) */
+  function seun(saju, st, ys, da, fromYear, toYear) {
+    var DV = root.WF.DataV2 || {};
+    var D = root.WF.Data;
+    var from = fromYear || 2027, to = toYear || 2036;
+    var dStem = saju.pillars.day.stem;
+    var dmEl = st.dmEl;
+    var strong = st.level === '신강' || st.level === '극신강';
+    var weak = st.level === '신약' || st.level === '극신약';
+    function tgW(tg) {
+      var g = groupOfTG(tg);
+      if (strong) return { '비겁': -4, '식상': 7, '재성': 8, '관성': 5, '인성': -3 }[g];
+      if (weak) return { '비겁': 4, '식상': -1, '재성': 1, '관성': -5, '인성': 8 }[g];
+      return { '비겁': 0, '식상': 5, '재성': 7, '관성': 2, '인성': 5 }[g];
+    }
+    function elBonus(el) {
+      if (el === ys.yongEl) return 10;
+      if (el === ys.heeEl) return 7;
+      if (el === ys.giEl) return -9;
+      return 0;
+    }
+    function relKey(el) {
+      if (el === ys.yongEl) return 'yong';
+      if (el === ys.heeEl) return 'hee';
+      if (el === ys.giEl) return 'gi';
+      return 'other';
+    }
+    var list = [];
+    for (var y = from; y <= to; y++) {
+      var stem = mod(y - 4, 10), branch = mod(y - 4, 12);
+      var tg = tenGod(dStem, stem), tgB = tenGod(dStem, HIDDEN[branch][0]);
+      var sEl = STEM_EL[stem], bEl = BRANCH_EL[branch];
+      var dCover = null;
+      for (var k = 0; k < da.list.length; k++) { if (y >= da.list[k].yearStart && y <= da.list[k].yearEnd) { dCover = da.list[k]; break; } }
+      var dBonus = 0;
+      if (dCover) dBonus = elBonus(dCover.stemEl) * 0.35 + elBonus(dCover.branchEl) * 0.25;
+      var rng = makeRng(saju.solar.ymd + '|seun|' + y);
+      var noise = randInt(rng, -4, 4);
+      var raw = 50 + tgW(tg) + tgW(tgB) * 0.55 + elBonus(sEl) + elBonus(bEl) * 0.6 + dBonus + noise;
+      var score = clamp(Math.round(raw), 25, 96);
+      var levelKey = score >= 72 ? 'high' : (score >= 50 ? 'mid' : 'low');
+      var lv = DV.SEUN_LEVEL ? DV.SEUN_LEVEL[levelKey] : { label: '', line: '' };
+      var tgData = (DV.SEUN_TG && DV.SEUN_TG[tg]) || { keyword: tg, line: '' };
+      var rel = relKey(sEl), relB = relKey(bEl);
+      var RN = DV.REL_NOTE || {};
+      var detail = y + '년 ' + STEMS[stem] + BRANCHES[branch] + '(' + STEM_KO[stem] + BRANCH_KO[branch] + ')년 — ' + saju.dayMaster.ko + saju.dayMaster.elName + ' 일간에게 ' + tg + '이 들어오는 해예요. ' + tgData.line + ' ' +
+        '천간 기운(' + EL_NAME[sEl] + ')은 ' + (RN[rel] || '') + ' 지지 기운(' + tgB + ')은 ' + (RN[relB] || '') + ' ' + lv.line;
+      list.push({
+        year: y, stem: stem, branch: branch,
+        hanja: STEMS[stem] + BRANCHES[branch], ko: STEM_KO[stem] + BRANCH_KO[branch],
+        stemEl: sEl, branchEl: bEl, tg: tg, tgB: tgB,
+        keyword: tgData.keyword, score: score, levelKey: levelKey, levelLabel: lv.label,
+        detail: detail, daeunKo: dCover ? dCover.ko : '', daeunHanja: dCover ? dCover.hanja : '',
+        isDaeunStart: dCover ? (dCover.yearStart === y) : false
+      });
+    }
+    var sorted = list.slice().sort(function (a, b) { return b.score - a.score; });
+    var golden = sorted.slice(0, 2).map(function (x) { return x.year; }).sort(function (a, b) { return a - b; });
+    var cautionY = sorted[sorted.length - 1].year;
+    /* 전환 해: 68점 이상으로 처음 올라서는 해, 없으면 가장 많이 오른 해 */
+    var transition = null, trReason = '';
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].score >= 68 && (i === 0 || list[i - 1].score < 68)) {
+        transition = list[i].year;
+        trReason = list[i].year + '년 ' + list[i].hanja + '(' + list[i].ko + ')년부터 재물 지수가 68점을 넘어서요. ' + list[i].tg + ' 기운과 ' + EL_NAME[list[i].stemEl] + ' 기운이 함께 들어와 흐름이 살아지는 해예요.';
+        break;
+      }
+    }
+    if (transition == null) {
+      var bestDelta = -999, bestY = list[0].year;
+      for (var j = 1; j < list.length; j++) { var dl = list[j].score - list[j - 1].score; if (dl > bestDelta) { bestDelta = dl; bestY = list[j].year; } }
+      transition = bestY;
+      trReason = bestY + '년부터 전년보다 재물 흐름이 ' + bestDelta + '점 올라서는 해예요.';
+    }
+    var changes = list.filter(function (x) { return x.isDaeunStart; });
+    return {
+      list: list, golden: golden, caution: cautionY,
+      transition: transition, transitionReason: trReason,
+      daeunChanges: changes,
+      avg: Math.round(list.reduce(function (a, b) { return a + b.score; }, 0) / list.length)
+    };
+  }
+
+  /* 돈 버는 방식 비율 + 직업·업종·부업 Top 5 */
+  function jobProfile(saju, st, ys, pat) {
+    var DV = root.WF.DataV2 || {};
+    var c = pat.cat, god = pat.god;
+    var strong = st.level === '신강' || st.level === '극신강';
+    var weak = st.level === '신약' || st.level === '극신약';
+    var job = 10 + c['관성'] * 7 + c['인성'] * 4 + (god['정재'] || 0) * 3 + (ys.yongRole === '관성' ? 6 : 0) + (ys.yongRole === '인성' ? 4 : 0) + (weak ? 3 : 0);
+    var biz = 8 + c['재성'] * 6 + (god['편재'] || 0) * 5 + c['비겁'] * 4 + (strong ? 4 : 0) + (ys.yongRole === '재성' ? 6 : 0);
+    var free = 8 + c['식상'] * 6 + (god['상관'] || 0) * 3 + (god['편인'] || 0) * 2 + (ys.yongRole === '식상' ? 6 : 0);
+    var asset = 8 + (god['정재'] || 0) * 5 + c['인성'] * 5 + (god['편재'] || 0) * 3 + c['재성'] * 3 + (ys.yongRole === '재성' ? 4 : 0);
+    var raw = { job: Math.max(6, job), biz: Math.max(6, biz), free: Math.max(6, free), asset: Math.max(6, asset) };
+    var sum = raw.job + raw.biz + raw.free + raw.asset;
+    var order = (DV.MONEY_STYLE_ORDER || ['job', 'biz', 'free', 'asset']);
+    var items = order.map(function (k) {
+      var st2 = (DV.MONEY_STYLE && DV.MONEY_STYLE[k]) || { label: k, desc: '' };
+      return { key: k, label: st2.label, desc: st2.desc, pct: Math.round(raw[k] / sum * 100) };
+    });
+    /* 합계 100 보정 */
+    var diff = 100 - items.reduce(function (a, b) { return a + b.pct; }, 0);
+    if (diff !== 0) {
+      var topI = 0; for (var t = 1; t < items.length; t++) if (items[t].pct > items[topI].pct) topI = t;
+      items[topI].pct += diff;
+    }
+    var jobs = [];
+    function push(item, why) {
+      if (!item) return;
+      if (jobs.some(function (j) { return j.title === item.title; })) return;
+      jobs.push({ rank: jobs.length + 1, title: item.title, kind: item.kind || '직무', desc: item.desc, why: why });
+    }
+    var yJ = (DV.JOBS && DV.JOBS[ys.yongEl]) || [];
+    var hJ = (DV.JOBS && DV.JOBS[ys.heeEl]) || [];
+    push(yJ[0], '용신 ' + EL_NAME[ys.yongEl] + '의 기운 — 가장 잘 맞는 업종');
+    push(yJ[1], '용신 ' + EL_NAME[ys.yongEl] + '의 기운 — 두 번째 업종');
+    push(hJ[0], '희신 ' + EL_NAME[ys.heeEl] + '의 기운 — 편하게 받쳐 주는 분야');
+    var tgj = DV.TG_JOBS && DV.TG_JOBS[pat.strongest];
+    if (tgj) push({ title: tgj.title, kind: '직무', desc: tgj.desc }, '가장 강한 십성 ' + pat.strongest + '의 분야');
+    if (pat.pattern) push({ title: pat.pattern.sideJob, kind: '부업', desc: '재물 패턴 ‘' + pat.pattern.name + '’에 맞춘 부업' }, '내 돈 구조에 맞춘 부업');
+    return { items: items, top: items.slice().sort(function (a, b) { return b.pct - a.pct; })[0], jobs: jobs.slice(0, 5) };
+  }
+
+  /* 사는 환경 (풍수) + 집 안 조언 */
+  function environment(saju, st, ys) {
+    var DV = root.WF.DataV2 || {};
+    var AFF = {
+      water: [0.25, 0.15, 0.15, 0.45, 1.0],
+      forest: [1.0, 0.2, 0.2, 0.15, 0.3],
+      city: [0.15, 1.0, 0.25, 0.45, 0.15],
+      suburb: [0.3, 0.15, 1.0, 0.4, 0.15]
+    };
+    var ENV_EL = { water: 4, forest: 0, city: 1, suburb: 2 };
+    var order = DV.ENVIRONMENT_ORDER || ['water', 'forest', 'city', 'suburb'];
+    var list = order.map(function (key) {
+      var a = AFF[key];
+      var score = 30 + 40 * a[ys.yongEl] + 16 * a[ys.heeEl] - 18 * a[ys.giEl] + 10 * a[st.dmEl] + (key === 'suburb' ? 4 : 0);
+      score = clamp(Math.round(score), 15, 96);
+      var env = (DV.ENVIRONMENTS && DV.ENVIRONMENTS[key]) || { name: key, hanja: '', tagline: '', vibe: '', neighborhoods: '', livingTip: '' };
+      var eEl = ENV_EL[key];
+      var reason;
+      if (eEl === ys.yongEl) reason = '용신 ' + EL_NAME[eEl] + '(' + EL_HANJA[eEl] + ')의 기운이 가득한 곳이라 가장 잘 맞아요.';
+      else if (eEl === ys.heeEl) reason = '희신 ' + EL_NAME[eEl] + '(' + EL_HANJA[eEl] + ')의 기운이 편하게 받쳐 주는 곳이에요.';
+      else if (eEl === ys.giEl) reason = '기신 ' + EL_NAME[eEl] + '(' + EL_HANJA[eEl] + ')의 기운이 강해 오래 머물면 지칠 수 있어요.';
+      else reason = '무난히 지낼 수 있는 곳이에요. 용신 ' + EL_NAME[ys.yongEl] + '의 기운이 곁들면 더 좋아요.';
+      return { key: key, name: env.name, hanja: env.hanja, tagline: env.tagline, vibe: env.vibe, neighborhoods: env.neighborhoods, livingTip: env.livingTip, pct: score, reason: reason, el: eEl, isBest: false };
+    });
+    var best = list.slice().sort(function (a, b) { return b.pct - a.pct; })[0];
+    best.isBest = true;
+    var fs = (DV.FENGSHUI && DV.FENGSHUI[ys.yongEl]) || {};
+    return { list: list.slice().sort(function (a, b) { return b.pct - a.pct; }), best: best, house: fs };
+  }
+
+  /* 돈을 부르는 귀인 띠·유형 + 조심할 거래 */
+  function noble(saju, st, ys, pat) {
+    var DV = root.WF.DataV2 || {};
+    var dStem = saju.pillars.day.stem;
+    var che = (DV.CHEONEUL && DV.CHEONEUL[dStem]) || [];
+    var sam = (DV.SAMHAP && DV.SAMHAP[ys.yongEl]) || [];
+    var map = {};
+    che.forEach(function (b) { if (!map[b]) map[b] = { branch: b, kinds: [] }; if (map[b].kinds.indexOf('천을귀인') === -1) map[b].kinds.push('천을귀인'); });
+    sam.forEach(function (b) { if (!map[b]) map[b] = { branch: b, kinds: [] }; if (map[b].kinds.indexOf('용신 삼합') === -1) map[b].kinds.push('용신 삼합'); });
+    var animals = Object.keys(map).map(Number).sort(function (a, b) { return a - b; }).map(function (b) {
+      return { branch: b, hanja: BRANCHES[b], animal: (DV.ANIMALS && DV.ANIMALS[b]) || '', kinds: map[b].kinds };
+    });
+    var types = [];
+    var acc = [];
+    ['비겁', '식상', '재성', '관성', '인성'].forEach(function (k) { if (pat.cat[k] > 0) acc.push(k); });
+    acc.sort(function (a, b) { return pat.cat[b] - pat.cat[a]; });
+    acc.slice(0, 2).forEach(function (k) {
+      var t = DV.NOBLE_TYPES && DV.NOBLE_TYPES[k];
+      if (t) types.push({ cat: k, who: t.who, style: t.style, tip: t.tip });
+    });
+    var caut = (DV.CAUTION_DEAL && DV.CAUTION_DEAL[ys.giEl]) || [];
+    return { animals: animals, types: types, cautionDeal: caut, giEl: ys.giEl };
+  }
+
   /* ---------- 오늘(KST) 날짜 문자열 ---------- */
   function kstTodayYMD(now) {
     var d = now ? new Date(now.getTime() + KST) : new Date(Date.now() + KST);
@@ -575,6 +973,8 @@ const LUNAR_BASE_YEAR = 1900;
     year2027: year2027, tenGod: tenGod, relationOf: relationOf,
     dayPillar: dayPillar, solarToLunar: solarToLunar, lunarToSolar: lunarToSolar,
     kstTodayYMD: kstTodayYMD, prettyYMD: prettyYMD, weekdayKo: weekdayKo,
+    strength: strength, yongsin: yongsin, wealthPattern: wealthPattern, seun: seun,
+    jobProfile: jobProfile, environment: environment, noble: noble, tgPoints: tgPoints, climateOf: climateOf,
     _hash: makeRng
   };
 })(typeof window !== 'undefined' ? window : globalThis);

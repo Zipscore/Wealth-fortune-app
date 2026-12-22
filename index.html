@@ -4,8 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#FAF8F4" />
-<title>재물운 행운아이템 — 오늘의 재물운·사주·대운·행운 처방</title>
-<meta name="description" content="생년월일만 넣으면 오늘의 재물운 점수, 정확한 사주팔자와 십성 풀이, 10년 대운, 부족한 오행을 채우는 행운 컬러·아이템, 2027 정미년 재물운까지 한 번에 보여 드려요." />
+<title>재물운 행운아이템 — 60갑자 사주·용신·대운·10년 재물운</title>
+<meta name="description" content="생년월일만 넣으면 오늘의 재물운 점수, 60갑자 일주 심층 풀이, 신강·신약과 용신·희신·기신, 10년 대운과 향후 10년 세운, 어울리는 직업·사는 환경·귀인, 행운 컬러·아이템까지 한 번에 보여 드려요." />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -18,7 +18,7 @@
       </span>
       <div class="topbar__title">
         <span class="topbar__name">재물운 행운아이템</span>
-        <span class="topbar__sub" id="topSub">오늘의 재물운부터 2027년까지</span>
+        <span class="topbar__sub" id="topSub">오늘의 재물운부터 10년 미래까지</span>
       </div>
     </div>
     <button class="profile-chip" id="profileChip" type="button" aria-label="내 정보 관리" hidden>
@@ -46,7 +46,7 @@
         </div>
         <p class="intro__eyebrow">생년월일 하나면 충분해요</p>
         <h1 class="intro__title">오늘의 재물운,<br/>사주 속 재물 그릇까지</h1>
-        <p class="intro__desc">오늘의 재물운 점수와 사주팔자, 10년 대운, 부족한 오행을 채우는 행운 컬러·아이템, 2027년 재물운까지 한 번에 보여 드려요.</p>
+        <p class="intro__desc">오늘의 재물운 점수와 60갑자 일주 심층 풀이, 신강·신약과 용신, 10년 대운·세운, 어울리는 직업과 사는 환경, 행운 아이템까지 한 번에 보여 드려요.</p>
       </div>
 
       <form class="form-card" id="profileForm" novalidate>
@@ -106,9 +106,9 @@
       </form>
 
       <ul class="feature-list" aria-label="제공 내용">
-        <li><span class="feature-list__no">1</span><div><strong>오늘의 재물운</strong><span>점수·한 줄 총평·시간대별 타이밍·하면 좋은 일</span></div></li>
-        <li><span class="feature-list__no">2</span><div><strong>사주팔자와 10년 대운</strong><span>절기 기준 정확한 만세력·오행 분포·재물 스타일</span></div></li>
-        <li><span class="feature-list__no">3</span><div><strong>행운 처방과 2027 미리보기</strong><span>행운 컬러·아이템·개운 체크리스트·정미년 흐름</span></div></li>
+        <li><span class="feature-list__no">1</span><div><strong>오늘의 재물운</strong><span>점수·한 줄 총평·명리 근거·시간대별 타이밍·하면 좋은 일</span></div></li>
+        <li><span class="feature-list__no">2</span><div><strong>60갑자 사주 심층 풀이</strong><span>사주팔자·신강·신약·용신·격국·돈 버는 방식·직업·대운 로드맵</span></div></li>
+        <li><span class="feature-list__no">3</span><div><strong>행운 처방과 미래 10년</strong><span>행운 컬러·아이템·사는 환경과 풍수·귀인 띠·2027~2036 세운</span></div></li>
       </ul>
     </section>
 
@@ -117,7 +117,7 @@
       <div class="tab-page" id="tab-today" role="tabpanel" aria-label="오늘의 재물운"></div>
       <div class="tab-page" id="tab-saju" role="tabpanel" aria-label="사주·대운" hidden></div>
       <div class="tab-page" id="tab-lucky" role="tabpanel" aria-label="행운 처방" hidden></div>
-      <div class="tab-page" id="tab-2027" role="tabpanel" aria-label="2027 정미년" hidden></div>
+      <div class="tab-page" id="tab-2027" role="tabpanel" aria-label="미래 10년 운세" hidden></div>
       <p class="disclaimer" id="disclaimer">본 서비스는 전통 사주·오행 해석을 바탕으로 한 오락용 콘텐츠이며, 투자·재무·건강 판단의 근거가 아닙니다.</p>
     </section>
   </main>
@@ -137,7 +137,7 @@
     </button>
     <button type="button" class="nav-item" data-tab="2027">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 9.6h17M8 3v3.4M16 3v3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 14.4l2.1 2.1 4.2-4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>2027</span>
+      <span>미래 10년</span>
     </button>
   </nav>
 
@@ -184,6 +184,8 @@
 </div>
 
 <script src="data.js"></script>
+<script src="data_60.js"></script>
+<script src="data_v2.js"></script>
 <script src="saju.js"></script>
 <script src="app.js"></script>
 </body>
