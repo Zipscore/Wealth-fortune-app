@@ -461,6 +461,7 @@
       '<div class="strength-marker" style="left:' + st.pct + '%"></div>' +
       '</div>' +
       '<div class="strength-flags">' + flags.map(function (f) { return '<span class="sflag' + (f.on ? ' is-on' : '') + '">' + f.label + ' ' + (f.on ? '○' : '✕') + '</span>'; }).join('') + '</div>' +
+      '<p class="note strength-basis">점수 근거 · ' + st.parts.map(function (p) { return p.label + ' ' + p.weight; }).join(' · ') + ' (총 ' + st.total + '점 기준, 나를 돕는 기운만 합산)</p>' +
       '<p class="read-block__text">' + st.summary + '</p>' +
       '<p class="note"><b>조언</b> · ' + st.advice + '</p>' +
       '</div>';
