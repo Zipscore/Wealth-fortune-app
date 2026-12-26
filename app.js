@@ -1,11 +1,13 @@
 /* 재물운 행운아이템 — 화면·상호작용·공유 카드 (app.js) */
 (function (root) {
   'use strict';
-  var S = root.WF.Saju, D = root.WF.Data, D60 = root.WF.Data60 || {}, V2 = root.WF.DataV2 || {}, doc = root.document;
+  var S = root.WF.Saju, D = root.WF.Data, D60 = root.WF.Data60 || {}, V2 = root.WF.DataV2 || {}, V3 = root.WF.DataV3 || {}, doc = root.document;
 
   var KEY_PROFILE = 'wf_profile_v1';
   var KEY_CHECK = 'wf_checklist_v1';
   var KEY_COLOR = 'wf_color_v1';
+  var KEY_STREAK = 'wf_streak_v1';
+  var KEY_CARD = 'wf_luckycard_v1';
 
   var state = {
     profile: null, guest: null,
@@ -20,7 +22,12 @@
     openAcc: {},
     accSeeded: {},
     todayYMD: S.kstTodayYMD(),
-    share: { dataUrl: '', text: '' }
+    dayOffset: 0,
+    streak: { lastYMD: '', streak: 0, best: 0, total: 0 },
+    cardOpened: false,
+    cardAnim: false,
+    selV3: null,
+    share: { dataUrl: '', text: '', v3: null }
   };
   var ACC_DEFAULTS = { saju: 'saju-1', lucky: 'lucky-1', '2027': 'y2027-1' };
 
@@ -165,7 +172,10 @@
     }
     state.daeunSel = null; state.monthSel = null; state.yearSel = null; state.colorSel = 0;
     state.openAcc = {}; state.accSeeded = {};
+    state.dayOffset = 0; state.selV3 = null; state.cardAnim = false;
     loadChecks(true);
+    loadStreak();
+    loadCardOpened();
     state.tab = 'today';
     renderAll();
     root.scrollTo(0, 0);
@@ -186,6 +196,43 @@
   }
   function saveColor(idx) { state.colorSel = idx; storeSet(KEY_COLOR, { ymd: state.todayYMD, idx: idx }); }
 
+  /* ────────────────────────── v3: 출석 스트릭 · 행운 카드 상태 ────────────────────────── */
+  function loadStreak() {
+    var saved = storeGet(KEY_STREAK);
+    if (saved && typeof saved.streak === 'number' && typeof saved.lastYMD === 'string' && saved.lastYMD.length === 8) {
+      state.streak = { lastYMD: saved.lastYMD, streak: saved.streak, best: Math.max(saved.best || 0, saved.streak), total: Math.max(saved.total || 0, saved.streak) };
+    } else {
+      state.streak = { lastYMD: '', streak: 0, best: 0, total: 0 };
+    }
+  }
+  function saveStreak() { storeSet(KEY_STREAK, state.streak); }
+  function stampState() {
+    var today = state.todayYMD, s = state.streak;
+    if (s.lastYMD === today) return 'done';
+    if (s.lastYMD === S.addDaysYMD(today, -1) && (s.streak || 0) > 0) return 'alive';
+    return 'new';
+  }
+  function stampToday() {
+    var today = state.todayYMD, s = state.streak;
+    if (s.lastYMD === today) return null;
+    if (s.lastYMD === S.addDaysYMD(today, -1) && (s.streak || 0) > 0) s.streak = (s.streak || 0) + 1;
+    else s.streak = 1;
+    s.lastYMD = today;
+    s.total = (s.total || 0) + 1;
+    s.best = Math.max(s.best || 0, s.streak);
+    saveStreak();
+    return s.streak;
+  }
+  function streakToast(day) {
+    var msg = V3.STREAK_MSGS && V3.STREAK_MSGS[day];
+    return msg || (day + '일째 복 기운을 모았어요!');
+  }
+  function loadCardOpened() {
+    var saved = storeGet(KEY_CARD);
+    state.cardOpened = !!(saved && saved.ymd === state.todayYMD && saved.opened);
+  }
+  function saveCardOpened() { state.cardOpened = true; storeSet(KEY_CARD, { ymd: state.todayYMD, opened: true }); }
+
   /* ────────────────────────── 계산 ────────────────────────── */
   function computeCtx(profile) {
     var saju = S.analyze(profile);
@@ -193,6 +240,8 @@
     var lite = S.analyze({ y: profile.y, m: profile.m, d: profile.d, calendar: profile.calendar, leap: !!profile.leap, gender: profile.gender, hour: null, minute: 0 });
     var daeun = S.daeun(saju, state.todayYMD);
     var today = S.todayFortune(lite, state.todayYMD);
+    var v3 = S.dayV3(lite, state.todayYMD);
+    var week = S.weekStrip(lite, state.todayYMD);
     var y27 = S.year2027(saju);
     var st = S.strength(saju);
     var ys = S.yongsin(saju, st);
@@ -204,7 +253,7 @@
     var d60 = null, di = -1;
     for (var n = 0; n < 60; n++) { if (n % 10 === saju.pillars.day.stem && n % 12 === saju.pillars.day.branch) { di = n; break; } }
     if (di >= 0) d60 = D60[di] || null;
-    return { profile: profile, saju: saju, lite: lite, daeun: daeun, today: today, y27: y27, st: st, ys: ys, pat: pat, seun: se, jp: jp, env: env, noble: nob, d60: d60, d60Idx: di };
+    return { profile: profile, saju: saju, lite: lite, daeun: daeun, today: today, v3: v3, week: week, dayCache: {}, dayV3Sel: null, y27: y27, st: st, ys: ys, pat: pat, seun: se, jp: jp, env: env, noble: nob, d60: d60, d60Idx: di };
   }
 
   function renderAll() {
@@ -294,22 +343,175 @@
       '</svg>';
   }
 
-  function renderToday(ctx) {
-    var t = ctx.today, dm = ctx.lite.dayMaster;
+  /* ── v3: 날짜 선택·출석 스트릭·4대 운세 카드·오늘의 행운 한 장 ── */
+  function ymdToUTC(ymd) { return Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)); }
+  function dayDiffFromToday(ymd) { return Math.round((ymdToUTC(ymd) - ymdToUTC(state.todayYMD)) / 86400000); }
+  function dayEyebrow(ymd, m, d) {
+    var df = dayDiffFromToday(ymd);
+    return (V3.DAY_EYEBROW && V3.DAY_EYEBROW[String(df)]) || (m + '월 ' + d + '일 재물운');
+  }
+  function selectedDayV3(ctx) {
+    var off = state.dayOffset || 0;
+    if (off === 0) return ctx.v3;
+    ctx.dayCache = ctx.dayCache || {};
+    if (!ctx.dayCache[off]) ctx.dayCache[off] = S.dayV3(ctx.lite, S.addDaysYMD(state.todayYMD, off));
+    return ctx.dayCache[off];
+  }
+  function stampSealSvg(done) {
+    return '<svg viewBox="0 0 44 44" width="34" height="34" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="' + (done ? '#C2703D' : 'none') + '" stroke="' + (done ? '#A4582B' : '#C9B98F') + '" stroke-width="2.4" stroke-dasharray="' + (done ? '0' : '3 3') + '"/><path d="M13 22.5l6 6 12-13" fill="none" stroke="' + (done ? '#FFF9EE' : '#BFAE83') + '" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+
+  function renderDayHead(ctx) {
+    var tv = ctx.v3.fortune.today;
+    var st = stampState(), s = state.streak;
+    var title, sub, cls;
+    if (st === 'done') {
+      cls = 'is-done';
+      title = s.streak + '일째 복 기운 모으는 중';
+      sub = '최고 ' + s.best + '일 · 누적 ' + s.total + '일 · 오늘 도장을 찍었어요';
+    } else if (st === 'alive') {
+      cls = 'is-alive';
+      title = s.streak + '일째 복 기운 모으는 중';
+      sub = '오늘 도장을 찍으면 ' + (s.streak + 1) + '일째! · 최고 ' + s.best + '일 · 누적 ' + s.total + '일';
+    } else {
+      cls = 'is-new';
+      title = '오늘부터 복 기운 모으기 시작';
+      sub = s.total ? ('누적 ' + s.total + '일 · 다시 도장을 찍어 이어 가세요') : '도장을 찍으면 1일째! · 하루 한 번, 연속 기록이 쌓여요';
+    }
+    var btn = st === 'done'
+      ? '<span class="stamp-btn is-done" role="img" aria-label="오늘의 개운 출석 도장 찍음">' + stampSealSvg(true) + '<b>찍음</b></span>'
+      : '<button type="button" class="stamp-btn" data-action="stamp" aria-label="오늘의 개운 출석 도장 찍기">' + stampSealSvg(false) + '<b>도장 찍기</b></button>';
+    return '<section class="day-head">' +
+      '<div class="day-head__row">' +
+      '<div class="day-head__date"><b>' + tv.m + '월 ' + tv.d + '일</b> ' + ctx.v3.fortune.weekday + '</div>' +
+      '<span class="ganji-badge">' + tv.ganjiHanja + '일 · ' + tv.ganjiKo + '</span>' +
+      '</div>' +
+      '<div class="streak-card ' + cls + '">' +
+      '<div class="streak-card__body">' +
+      '<div class="streak-card__title">' + title + '</div>' +
+      '<div class="streak-card__sub">' + sub + '</div>' +
+      '</div>' + btn +
+      '</div>' +
+      '</section>';
+  }
+
+  function renderDaySwitch(ctx) {
+    var wk = ctx.week, off = state.dayOffset || 0;
+    var chipDefs = [{ o: -1, k: '어제' }, { o: 0, k: '오늘' }, { o: 1, k: '내일' }];
+    if (off >= 2 && wk.days[off]) chipDefs.push({ o: off, k: wk.days[off].m + '/' + wk.days[off].d + ' (' + wk.days[off].wd + ')' });
+    var chips = chipDefs.map(function (c) {
+      var on = c.o === off;
+      return '<button type="button" class="day-chip' + (on ? ' is-active' : '') + '" data-day-offset="' + c.o + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + c.k + '</button>';
+    }).join('');
+    var cells = wk.days.map(function (d) {
+      var pct = Math.max(14, Math.min(100, Math.round(14 + ((d.score - 20) / 76) * 86)));
+      var cls = 'week-cell' + (d.offset === 0 ? ' is-today' : '') + (d.offset === wk.bestIdx ? ' is-best' : '') + (d.offset === wk.worstIdx ? ' is-worst' : '') + (d.offset === off ? ' is-selected' : '');
+      var mark = d.offset === wk.bestIdx ? '★' : (d.offset === wk.worstIdx ? '!' : '');
+      return '<button type="button" class="' + cls + '" data-day-offset="' + d.offset + '" aria-pressed="' + (d.offset === off ? 'true' : 'false') + '" aria-label="' + d.m + '월 ' + d.d + '일 ' + d.wdKo + ' 재물운 ' + d.score + '점 · ' + d.ganjiHanja + '일">' +
+        '<span class="week-cell__wd">' + d.wd + '</span>' +
+        '<span class="week-cell__day">' + d.d + '</span>' +
+        '<span class="week-cell__barwrap"><span class="week-cell__bar" style="height:' + pct + '%"></span></span>' +
+        '<span class="week-cell__score">' + d.score + '</span>' +
+        '<span class="week-cell__mark" aria-hidden="true">' + mark + '</span>' +
+        '</button>';
+    }).join('');
+    var bestTxt;
+    if (wk.best.score === wk.worst.score) {
+      bestTxt = '향후 7일은 고른 흐름이에요 · 가장 높은 날 <b>' + wk.best.m + '/' + wk.best.d + ' (' + wk.best.wd + ') ' + wk.best.score + '점</b>';
+    } else {
+      bestTxt = '향후 7일 · 가장 좋은 날 <b>' + wk.best.m + '/' + wk.best.d + ' (' + wk.best.wd + ') ' + wk.best.score + '점</b> · 조심할 날 <b>' + wk.worst.m + '/' + wk.worst.d + ' (' + wk.worst.wd + ') ' + wk.worst.score + '점</b>';
+    }
+    return '<section class="day-switch" aria-label="날짜별 재물운">' +
+      '<div class="day-chips" role="group" aria-label="어제·오늘·내일 선택">' + chips + '</div>' +
+      '<div class="week-strip" role="group" aria-label="향후 7일 미니 재물운">' + cells + '</div>' +
+      '<p class="week-best">' + bestTxt + '</p>' +
+      '</section>';
+  }
+
+  function renderHero(ctx, t, off) {
     var le = D.ELEMENTS[ctx.ys.yongEl];
-    var luckNum = le.numbers[t.today.d % le.numbers.length];
-    var h = '';
-    h += '<section class="hero-card">' +
-      '<div class="hero-top"><span class="eyebrow eyebrow--gold">오늘의 재물운</span><span class="hero-date">' + (t.today.m) + '월 ' + (t.today.d) + '일 ' + t.weekday + '</span></div>' +
+    var eyebrow = dayEyebrow(t.today.ymd, t.today.m, t.today.d);
+    var scoreLabel = off === -1 ? '어제의 재물 지수' : (off === 1 ? '내일의 재물 지수' : (off === 0 ? '오늘의 재물 지수' : '그날의 재물 지수'));
+    return '<section class="hero-card">' +
+      '<div class="hero-top"><span class="eyebrow eyebrow--gold">' + eyebrow + '</span><span class="hero-date">' + (t.today.m) + '월 ' + (t.today.d) + '일 ' + t.weekday + '</span></div>' +
       '<div class="gauge-wrap">' + gaugeHtml(t.score) +
-      '<div class="gauge-center"><div class="score-line"><span class="score-num">' + t.score + '</span><span class="score-unit">점</span></div><span class="score-label">오늘의 재물 지수</span></div>' +
+      '<div class="gauge-center"><div class="score-line"><span class="score-num">' + t.score + '</span><span class="score-unit">점</span></div><span class="score-label">' + scoreLabel + '</span></div>' +
       '</div>' +
       '<div><span class="tier-badge tier-badge--' + t.tier.key + '">' + t.tier.label + '</span></div>' +
       '<div class="tier-sub">' + t.tier.badge + '</div>' +
       '<p class="hero-summary">' + t.summary + '</p>' +
       '<div class="hero-meta"><span class="meta-pill">' + t.today.fullGanji + '</span><span class="meta-pill">용신 · ' + le.name + '(' + le.hanja + ') 보충</span></div>' +
-      '<p class="hero-explain">생년월일과 오늘 일진(' + t.today.ganjiHanja + '일)의 기운을 합쳐 계산한 오늘의 재물 지수예요.</p>' +
+      '<p class="hero-explain">생년월일과 ' + (off === 0 ? '오늘' : '그날') + ' 일진(' + t.today.ganjiHanja + '일)의 기운을 합쳐 계산한 재물 지수예요.</p>' +
       '</section>';
+  }
+
+  function renderFourCards(v, off) {
+    var c = v.byKey;
+    var headTitle = off === 0 ? '오늘의 운세 한눈에' : (off === -1 ? '어제의 운세 한눈에' : (off === 1 ? '내일의 운세 한눈에' : '그날의 운세 한눈에'));
+    function fcCard(card, wide) {
+      return '<article class="fc-card fc-card--' + card.tierKey + (wide ? ' fc-card--wide' : '') + '">' +
+        '<div class="fc-card__head"><span class="fc-card__label">' + card.label + '</span><span class="fc-card__tier">' + card.tierLabel + '</span></div>' +
+        '<div class="fc-card__score"><b>' + card.score + '</b><span>점</span></div>' +
+        '<div class="fc-card__bar" aria-hidden="true"><i style="width:' + card.score + '%"></i></div>' +
+        '<p class="fc-card__line">' + card.line + '</p>' +
+        '</article>';
+    }
+    var order = [c.overall, c.love, c.health, c.work];
+    var ix = v.interactions || {};
+    var ixChips = '';
+    if (ix.stemHap) ixChips += '<span class="ix-chip ix-chip--hap">천간 합</span>';
+    if (ix.branchHap) ixChips += '<span class="ix-chip ix-chip--hap">지지 육합</span>';
+    if (ix.branchChung) ixChips += '<span class="ix-chip ix-chip--chung">지지 충</span>';
+    return '<section class="four-cards" aria-label="4대 운세">' +
+      '<div class="card-head"><h2 class="card-title">' + headTitle + '</h2><span class="card-head__sub">4대 운세</span></div>' +
+      '<div class="fc-grid">' + fcCard(order[0], true) + fcCard(order[1], false) + fcCard(order[2], false) + fcCard(order[3], true) + '</div>' +
+      '<div class="ix-line"><span class="ix-line__label">일진 ' + v.fortune.today.ganjiHanja + '일 × 내 원국</span>' + (ixChips || '<span class="ix-chip">합·충 없음</span>') + '</div>' +
+      '<p class="note">4대 점수는 그날 일진의 십성과 내 사주 원국·용신·희신·기신, 합·충을 함께 계산했어요.</p>' +
+      '</section>';
+  }
+
+  function renderLuckyDraw(ctx, v) {
+    var lc = v.luckyCard;
+    var opened = state.cardOpened;
+    var h = '<section class="card lucky-draw" id="luckyDraw">' +
+      '<div class="card-head"><h2 class="card-title">오늘의 행운 한 장</h2><span class="card-head__sub">' + (opened ? '오늘 뽑은 카드' : '하루 1회 뽑기') + '</span></div>';
+    if (!opened) {
+      h += '<button type="button" class="lucky-back" data-action="open-lucky-card" aria-label="오늘의 행운 카드 뒤집어 열기">' +
+        '<span class="lucky-back__glow" aria-hidden="true"></span>' +
+        '<span class="lucky-back__seal" aria-hidden="true">福</span>' +
+        '<span class="lucky-back__title">탭해서 오늘의 행운 카드 열기</span>' +
+        '<span class="lucky-back__hint">재물 키워드 · 행운 행동 · 피해야 할 지출 한 가지</span>' +
+        '<span class="lucky-back__cta">카드 뒤집기</span>' +
+        '</button>';
+    } else {
+      h += '<div class="lucky-open' + (state.cardAnim ? ' is-revealed' : '') + '">' +
+        '<div class="lucky-open__top"><span class="lucky-open__tone lucky-open__tone--' + lc.tone + '">' + lc.toneLabel + '</span><span class="lucky-open__el">' + lc.elementHanja + ' · ' + lc.elementName + ' 기운</span></div>' +
+        '<div class="lucky-open__wordwrap"><span class="lucky-open__kicker">오늘의 재물 키워드</span><div class="lucky-open__word">' + lc.keyword + '</div><p class="lucky-open__desc">' + lc.keywordDesc + '</p></div>' +
+        '<div class="lucky-open__row"><span class="lo-label lo-label--good">' + svgIcon('check') + ' 오늘의 행운 행동</span><p class="lucky-open__text">' + lc.action + '</p></div>' +
+        '<div class="lucky-open__row lucky-open__row--avoid"><span class="lo-label">' + svgIcon('avoid') + ' 오늘 피해야 할 지출 한 가지</span><p class="lucky-open__text">' + lc.avoid + '</p></div>' +
+        '<p class="lucky-open__tone-line">' + lc.toneLine + '</p>' +
+        '<button type="button" class="copy-btn copy-btn--wide" data-action="copy-card">이 카드 문구 복사</button>' +
+        '</div>';
+    }
+    h += '</section>';
+    return h;
+  }
+
+  function renderToday(ctx) {
+    var off = state.dayOffset || 0;
+    var v = selectedDayV3(ctx);
+    state.selV3 = v; state.selOffset = off;
+    ctx.dayV3Sel = v;
+    var t = v.fortune, dm = ctx.lite.dayMaster;
+    var le = D.ELEMENTS[ctx.ys.yongEl];
+    var luckNum = le.numbers[t.today.d % le.numbers.length];
+    var item0 = le.items && le.items[0];
+    var h = '';
+    h += renderDayHead(ctx);
+    h += renderDaySwitch(ctx);
+    h += renderHero(ctx, t, off);
+    h += renderFourCards(v, off);
+    if (off === 0) h += renderLuckyDraw(ctx, v);
 
     /* 오늘의 한 줄 명리 근거 (일간 × 오늘 일진 십성) */
     var dmT = ctx.lite.dayMaster;
@@ -357,19 +559,23 @@
       '<div class="do-block do-block--avoid"><div class="do-block__label">' + svgIcon('avoid') + ' 오늘은 피할 일</div><p class="do-block__text">' + t.avoid + '</p></div>' +
       '</div></section>';
 
-    /* 행운 한 조각 */
+    /* 행운 한 조각: 컬러·숫자·방향 + 행운 아이템 */
     h += '<section class="card">' +
       '<div class="card-head"><h2 class="card-title">오늘의 행운 한 조각</h2><span class="card-head__sub">' + dm.ko + dm.elName + ' 일간</span></div>' +
       '<div class="lucky-strip">' +
       '<div class="lucky-mini"><span class="lucky-mini__label">행운 컬러</span><span class="lucky-mini__value"><span class="color-dot" style="background:' + le.colors[0].hex + '"></span>' + le.colors[0].name + '</span></div>' +
       '<div class="lucky-mini"><span class="lucky-mini__label">행운 숫자</span><span class="lucky-mini__value">' + luckNum + '</span></div>' +
       '<div class="lucky-mini"><span class="lucky-mini__label">방향</span><span class="lucky-mini__value">' + le.direction + '</span></div>' +
-      '</div></section>';
+      '</div>' +
+      (item0 ? '<div class="lucky-item-line"><span class="lucky-item-line__cat">' + item0.cat + '</span><div class="lucky-item-line__body"><b>오늘 챙기면 좋은 아이템 · ' + item0.title + '</b><span>' + item0.desc + '</span></div></div>' : '') +
+      '<button type="button" class="link-btn" data-tab="lucky">오늘의 개운 체크리스트 3가지 채우러 가기 →</button>' +
+      '</section>';
 
     h += '<div class="share-row">' +
       '<button type="button" class="btn btn--primary" data-action="open-share">' + svgIcon('share') + ' 공유 카드 만들기</button>' +
-      '<button type="button" class="btn btn--ghost" data-action="copy-text">' + svgIcon('copy') + ' 텍스트 복사</button>' +
-      '</div>';
+      '<button type="button" class="btn btn--ghost" data-action="copy-oneline">' + svgIcon('copy') + ' 1줄 문구 복사</button>' +
+      '</div>' +
+      '<button type="button" class="btn btn--outline btn--wide btn--slim" data-action="copy-text">전체 운세 텍스트 복사</button>';
     return h;
   }
 
@@ -700,7 +906,7 @@
         var on = !!done[i];
         return '<button type="button" class="check-item' + (on ? ' is-done' : '') + '" data-check-idx="' + i + '" aria-pressed="' + (on ? 'true' : 'false') + '"><span class="check-item__box"></span><span class="check-item__text">' + txt + '</span></button>';
       }).join('') + '</div>' +
-      (n === 3 ? '<p class="checklist-done">오늘의 개운 완료! 부족한 기운을 잘 채웠어요.</p>' : '<p class="note">체크한 내용은 이 기기에 오늘 하루 동안 저장돼요. 모두 해내면 기운이 한결 맑아져요.</p>');
+      (n === 3 ? '<p class="checklist-done">오늘의 개운 완료! 부족한 기운을 잘 채웠어요.' + (stampState() === 'done' ? ' 오늘의 복 기운 출석 도장도 찍혀 있어요.' : '') + '</p>' : '<p class="note">체크한 내용은 이 기기에 오늘 하루 동안 저장돼요. 3가지 모두 하면 오늘의 개운 출석 도장도 함께 찍혀요.</p>');
 
     h += accCard('lucky-1', '행운 처방 ① · 용신', '용신 ' + yEl.name + '(' + yEl.hanja + ') 행운 컬러 · 아이템 · 체크리스트', '컬러 3 · 아이템 4 · 오늘의 개운 체크리스트 3', s1);
 
@@ -849,20 +1055,27 @@
 
   /* ────────────────────────── 공유 카드 (Canvas) ────────────────────────── */
   function shareText(ctx) {
-    var t = ctx.today, sj = ctx.saju, le = D.ELEMENTS[ctx.ys.yongEl];
+    var v = ctx.dayV3Sel || ctx.v3;
+    var t = v.fortune, sj = ctx.saju, le = D.ELEMENTS[ctx.ys.yongEl];
     var luckNum = le.numbers[t.today.d % le.numbers.length];
+    var c = v.byKey, lc = v.luckyCard;
+    var item0 = le.items && le.items[0];
     var lines = [
       '재물운 행운아이템 — ' + t.dateText,
       '',
       '오늘의 재물운 ' + t.score + '점 · ' + t.tier.label + ' (' + t.tier.badge + ')',
       t.summary,
       '',
+      '· 종합 ' + c.overall.score + ' · 애정·대인 ' + c.love.score + ' · 건강 ' + c.health.score + ' · 직장·일 ' + c.work.score,
+      '· 종합 한 줄: ' + c.overall.line,
       '· 들어오는 기운: ' + t.lines.incoming,
       '· 주의할 지출: ' + t.lines.caution,
       '· 오늘의 팁: ' + t.lines.tip,
       '· 하면 좋은 일: ' + t.good,
       '· 피할 일: ' + t.avoid,
-      '· 오늘의 행운: ' + le.colors[0].name + ' ' + le.colors[0].hex + ' · 숫자 ' + luckNum + ' · ' + le.direction,
+      '· 오늘의 키워드: ‘' + lc.keyword + '’ — ' + lc.keywordDesc,
+      '· 행운 행동: ' + lc.action + ' / 피할 지출: ' + lc.avoid,
+      '· 오늘의 행운: ' + le.colors[0].name + ' ' + le.colors[0].hex + ' · 숫자 ' + luckNum + ' · ' + le.direction + (item0 ? ' · ' + item0.title : ''),
       '',
       '나는 ' + sj.dayMaster.ko + sj.dayMaster.elName + ' 일간(' + ctx.st.level + ') · 용신 ' + S.EL_NAME[ctx.ys.yongEl] + '(' + S.EL_HANJA[ctx.ys.yongEl] + ') · 2027년 ' + ctx.y27.tenGod + '의 해',
       D.DISCLAIMER
@@ -907,8 +1120,11 @@
     var W = 1080, H = 1920;
     var cv = doc.createElement('canvas'); cv.width = W; cv.height = H;
     var g = cv.getContext('2d');
-    var t = ctx.today, sj = ctx.saju, le = D.ELEMENTS[ctx.ys.yongEl];
+    var v = ctx.dayV3Sel || ctx.v3;
+    var t = v.fortune, sj = ctx.saju, le = D.ELEMENTS[ctx.ys.yongEl];
+    var c = v.byKey, lc = v.luckyCard;
     var luckNum = le.numbers[t.today.d % le.numbers.length];
+    var item0 = le.items && le.items[0];
     var FONT = '"Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", -apple-system, sans-serif';
     function font(w, size) { g.font = w + ' ' + size + 'px ' + FONT; }
 
@@ -919,52 +1135,88 @@
     roundRect(g, 30, 30, W - 60, H - 60, 52); g.strokeStyle = '#E8DCC5'; g.lineWidth = 3; g.stroke();
 
     /* 상단 브랜드 */
-    g.fillStyle = '#1E242B'; g.beginPath(); g.arc(92, 106, 32, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = '#D9B25F'; g.lineWidth = 4; g.beginPath(); g.arc(92, 106, 23, 0, Math.PI * 2); g.stroke();
-    g.strokeRect(82, 96, 20, 20); g.fillStyle = '#D9B25F'; g.beginPath(); g.arc(92, 106, 3.6, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1E242B'; g.beginPath(); g.arc(92, 104, 30, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#D9B25F'; g.lineWidth = 4; g.beginPath(); g.arc(92, 104, 22, 0, Math.PI * 2); g.stroke();
+    g.strokeRect(83, 95, 18, 18); g.fillStyle = '#D9B25F'; g.beginPath(); g.arc(92, 104, 3.4, 0, Math.PI * 2); g.fill();
     g.textAlign = 'left'; g.textBaseline = 'middle';
-    font(800, 36); g.fillStyle = '#1E242B'; g.fillText('재물운 행운아이템', 140, 108);
-    g.textAlign = 'right'; font(700, 28); g.fillStyle = '#8F6A1E';
-    g.fillText(t.today.y + '.' + pad2(t.today.m) + '.' + pad2(t.today.d) + ' ' + t.weekday.replace('요일', ''), W - 78, 108);
+    font(800, 36); g.fillStyle = '#1E242B'; g.fillText('재물운 행운아이템', 138, 106);
+    g.textAlign = 'right'; font(700, 27); g.fillStyle = '#8F6A1E';
+    g.fillText(t.today.y + '.' + pad2(t.today.m) + '.' + pad2(t.today.d) + ' ' + t.weekday.replace('요일', ''), W - 78, 106);
+
+    /* 제목 + 일진 */
+    var cx = W / 2;
+    g.textAlign = 'center';
+    font(800, 30); g.fillStyle = '#A4582B'; g.fillText(dayEyebrow(v.ymd, t.today.m, t.today.d) + ' · ' + t.today.ganjiHanja + '일', cx, 190);
 
     /* 게이지 */
-    var cx = W / 2, cy = 400, R = 164;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    font(800, 30); g.fillStyle = '#A4582B'; g.fillText('오늘의 재물운', cx, 198);
-    g.lineWidth = 30; g.strokeStyle = '#EFE3C9'; g.lineCap = 'round';
+    var cy = 388, R = 144;
+    g.lineWidth = 28; g.strokeStyle = '#EFE3C9'; g.lineCap = 'round';
     g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
     var grad = g.createLinearGradient(cx - R, cy + R, cx + R, cy - R);
     grad.addColorStop(0, '#D9B25F'); grad.addColorStop(1, '#C2703D');
-    g.strokeStyle = grad; g.lineWidth = 30;
+    g.strokeStyle = grad; g.lineWidth = 28;
     var start = -Math.PI / 2, end = start + (t.score / 100) * Math.PI * 2;
     g.beginPath(); g.arc(cx, cy, R, start, end); g.stroke();
     var ex = cx + R * Math.cos(end), ey = cy + R * Math.sin(end);
-    g.fillStyle = '#FFFDF8'; g.beginPath(); g.arc(ex, ey, 15, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = '#C2703D'; g.lineWidth = 7; g.stroke();
+    g.fillStyle = '#FFFDF8'; g.beginPath(); g.arc(ex, ey, 14, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#C2703D'; g.lineWidth = 6; g.stroke();
     /* 점수 */
-    font(800, 168); g.fillStyle = '#1E242B';
+    font(800, 146); g.fillStyle = '#1E242B';
     var scoreStr = String(t.score);
-    g.fillText(scoreStr, cx - 16, cy - 4);
+    g.fillText(scoreStr, cx - 14, cy - 8);
     var sw = g.measureText(scoreStr).width;
-    g.textAlign = 'left'; font(800, 44); g.fillStyle = '#3B444E'; g.fillText('점', cx - 16 + sw / 2 + 6, cy + 34);
-    g.textAlign = 'center'; font(700, 28); g.fillStyle = '#6B7480'; g.fillText('100점 만점', cx, cy + 114);
+    g.textAlign = 'left'; font(800, 40); g.fillStyle = '#3B444E'; g.fillText('점', cx - 14 + sw / 2 + 6, cy + 28);
+    g.textAlign = 'center'; font(700, 26); g.fillStyle = '#6B7480'; g.fillText('100점 만점', cx, cy + 104);
 
     /* 등급 배지 */
     var tierColors = { gold: '#B5892E', good: '#C2703D', steady: '#4B5560', care: '#7C5442', guard: '#234B7C' };
-    var bY = 598;
-    font(800, 40); var bw = g.measureText(t.tier.label).width + 84;
-    roundRect(g, cx - bw / 2, bY, bw, 76, 38); g.fillStyle = tierColors[t.tier.key] || '#B5892E'; g.fill();
-    g.fillStyle = '#FFF9EE'; g.fillText(t.tier.label, cx, bY + 39);
-    font(800, 32); g.fillStyle = '#8F6A1E'; g.fillText(t.tier.badge, cx, bY + 116);
+    var bY = 552;
+    font(800, 36); var bw = g.measureText(t.tier.label).width + 76;
+    roundRect(g, cx - bw / 2, bY, bw, 70, 35); g.fillStyle = tierColors[t.tier.key] || '#B5892E'; g.fill();
+    g.fillStyle = '#FFF9EE'; g.fillText(t.tier.label, cx, bY + 36);
+    font(800, 29); g.fillStyle = '#8F6A1E'; g.fillText(t.tier.badge, cx, bY + 102);
 
     /* 한 줄 총평 */
-    font(700, 40); g.fillStyle = '#1E242B';
-    var sumLines = fitLines(g, t.summary, 880, 3);
-    var y = bY + 180;
-    sumLines.forEach(function (ln) { g.fillText(ln, cx, y); y += 58; });
+    font(700, 33); g.fillStyle = '#1E242B';
+    var sumLines = fitLines(g, t.summary, 900, 2);
+    var sy = bY + 156;
+    sumLines.forEach(function (ln) { g.fillText(ln, cx, sy); sy += 46; });
+
+    /* 4대 운세 점수 밴드 */
+    var band = [
+      { label: '종합', score: c.overall.score, hot: true },
+      { label: '애정·대인', score: c.love.score },
+      { label: '건강', score: c.health.score },
+      { label: '직장·일', score: c.work.score }
+    ];
+    var bx = 90, by = 806, bwid = 206, bgap = 12, bh = 100;
+    band.forEach(function (b, i) {
+      var x = bx + i * (bwid + bgap);
+      roundRect(g, x, by, bwid, bh, 22);
+      g.fillStyle = b.hot ? '#FFF3DA' : '#F4EFE5'; g.fill();
+      g.strokeStyle = b.hot ? '#E6D2A6' : '#E7DFCF'; g.lineWidth = 2; g.stroke();
+      g.textAlign = 'center';
+      font(700, 23); g.fillStyle = b.hot ? '#8F6A1E' : '#6B7480'; g.fillText(b.label, x + bwid / 2, by + 28);
+      font(800, 44); g.fillStyle = '#1E242B'; g.fillText(String(b.score), x + bwid / 2 - 8, by + 68);
+      var nw = g.measureText(String(b.score)).width;
+      g.textAlign = 'left'; font(700, 22); g.fillStyle = '#6B7480'; g.fillText('점', x + bwid / 2 - 8 + nw / 2 + 4, by + 74);
+    });
+
+    /* 오늘의 키워드 배너 */
+    var ky = 922, kh = 108, kx = 90, kw = W - 180;
+    roundRect(g, kx, ky, kw, kh, 24); g.fillStyle = '#1E242B'; g.fill();
+    g.textAlign = 'left';
+    font(700, 22); g.fillStyle = '#D9B25F'; g.fillText('오늘의 재물 키워드 · ' + lc.toneLabel, kx + 28, ky + 30);
+    font(800, 46); g.fillStyle = '#FFF9EE'; g.fillText('‘' + lc.keyword + '’', kx + 28, ky + 74);
+    var ww = g.measureText('‘' + lc.keyword + '’').width;
+    var descX = kx + 28 + ww + 22;
+    font(500, 23); g.fillStyle = '#E9E2D4';
+    var dLines = fitLines(g, lc.keywordDesc, (kx + kw - 26) - descX, 2);
+    var dy0 = ky + (dLines.length === 1 ? 68 : 50);
+    dLines.forEach(function (ln, i) { g.fillText(ln, descX, dy0 + i * 30); });
 
     /* 구분선 */
-    var divY = y + 10;
+    var divY = ky + kh + 26;
     g.strokeStyle = '#E5DAC5'; g.lineWidth = 2; g.beginPath(); g.moveTo(90, divY); g.lineTo(W - 90, divY); g.stroke();
 
     /* 재물 흐름 3줄 */
@@ -974,65 +1226,61 @@
       { label: '오늘의 팁', text: t.lines.tip, color: '#8F6A1E' }
     ];
     g.textAlign = 'left';
-    var fy = divY + 36;
+    var fy = divY + 32;
     blocks.forEach(function (b) {
-      font(800, 28); g.fillStyle = b.color; g.fillText(b.label, 96, fy + 12);
-      font(500, 31); g.fillStyle = '#1E242B';
+      font(800, 25); g.fillStyle = b.color; g.fillText(b.label, 96, fy + 4);
+      font(500, 28); g.fillStyle = '#1E242B';
       var ls = fitLines(g, b.text, 884, 2);
-      var ty = fy + 52;
-      ls.forEach(function (ln) { g.fillText(ln, 96, ty); ty += 43; });
-      fy = ty + 4;
+      var ty = fy + 42;
+      ls.forEach(function (ln) { g.fillText(ln, 96, ty); ty += 36; });
+      fy += 126;
     });
-
-    /* 하면 좋은 일 / 피할 일 */
-    g.strokeStyle = '#E5DAC5'; g.lineWidth = 2; g.beginPath(); g.moveTo(90, fy + 4); g.lineTo(W - 90, fy + 4); g.stroke();
-    var gy = fy + 44;
-    font(800, 27); g.fillStyle = '#A4582B'; g.fillText('하면 좋은 일', 96, gy);
-    font(600, 27); g.fillStyle = '#1E242B';
-    fitLines(g, t.good, 884, 1).forEach(function (ln) { g.fillText(ln, 96, gy + 38); });
-    gy += 80;
-    font(800, 27); g.fillStyle = '#5F6B78'; g.fillText('피할 일', 96, gy);
-    font(600, 27); g.fillStyle = '#1E242B';
-    fitLines(g, t.avoid, 884, 1).forEach(function (ln) { g.fillText(ln, 96, gy + 38); });
-    gy += 84;
 
     /* 가장 활발한 때 */
-    font(800, 27); g.fillStyle = '#8F6A1E';
-    g.fillText('가장 활발한 때', 96, gy);
-    font(700, 27); g.fillStyle = '#1E242B';
-    g.fillText(t.bestSlot.name + ' (' + t.bestSlot.range + ')', 96 + 216, gy);
+    var my = fy - 8;
+    g.strokeStyle = '#E5DAC5'; g.lineWidth = 2; g.beginPath(); g.moveTo(90, my - 14); g.lineTo(W - 90, my - 14); g.stroke();
+    font(800, 25); g.fillStyle = '#8F6A1E'; g.fillText('가장 활발한 때', 96, my + 16);
+    font(700, 25); g.fillStyle = '#1E242B'; g.fillText(t.bestSlot.name + ' (' + t.bestSlot.range + ')', 96 + 204, my + 16);
 
-    /* 행운 스트립 */
-    var ly = gy + 42;
+    /* 행운 스트립 (컬러·숫자·방향) */
+    var ly = my + 56;
     var cells = [
-      { label: '오늘의 컬러', value: le.colors[0].name, swatch: le.colors[0].hex, w: 360 },
-      { label: '행운 숫자', value: String(luckNum), w: 240 },
-      { label: '방향', value: le.direction, w: 240 }
+      { label: '행운 컬러', value: le.colors[0].name, swatch: le.colors[0].hex, w: 392 },
+      { label: '행운 숫자', value: String(luckNum), w: 238 },
+      { label: '방향', value: le.direction, w: 238 }
     ];
     var lx = 96;
-    cells.forEach(function (c) {
-      roundRect(g, lx, ly, c.w, 92, 22); g.fillStyle = '#F4EFE5'; g.fill(); g.strokeStyle = '#E7DFCF'; g.lineWidth = 2; g.stroke();
-      g.textAlign = 'left'; font(700, 22); g.fillStyle = '#6B7480'; g.fillText(c.label, lx + 20, ly + 26);
+    cells.forEach(function (c2) {
+      roundRect(g, lx, ly, c2.w, 88, 22); g.fillStyle = '#F4EFE5'; g.fill(); g.strokeStyle = '#E7DFCF'; g.lineWidth = 2; g.stroke();
+      g.textAlign = 'left'; font(700, 21); g.fillStyle = '#6B7480'; g.fillText(c2.label, lx + 20, ly + 25);
       var tx = lx + 20;
-      if (c.swatch) { roundRect(g, tx, ly + 48, 30, 30, 9); g.fillStyle = c.swatch; g.fill(); g.strokeStyle = 'rgba(30,36,43,.18)'; g.stroke(); tx += 40; }
-      font(800, 29); g.fillStyle = '#1E242B'; g.fillText(c.value, tx, ly + 65);
-      lx += c.w + 10;
+      if (c2.swatch) { roundRect(g, tx, ly + 44, 28, 28, 8); g.fillStyle = c2.swatch; g.fill(); g.strokeStyle = 'rgba(30,36,43,.18)'; g.lineWidth = 2; g.stroke(); tx += 38; }
+      font(800, 28); g.fillStyle = '#1E242B'; g.fillText(c2.value, tx, ly + 61);
+      lx += c2.w + 10;
     });
+
+    /* 행운 아이템 */
+    var iy = ly + 100;
+    roundRect(g, 96, iy, 888, 80, 22); g.fillStyle = '#FFF3DA'; g.fill(); g.strokeStyle = '#E6D2A6'; g.lineWidth = 2; g.stroke();
+    g.textAlign = 'left'; font(700, 21); g.fillStyle = '#8F6A1E'; g.fillText('오늘의 행운 아이템', 120, iy + 24);
+    font(800, 27); g.fillStyle = '#1E242B';
+    g.fillText(item0 ? (item0.title + ' · ' + item0.cat) : '행운 처방 탭에서 확인', 120, iy + 56);
 
     /* 하단 요약 + 고지 */
     g.textAlign = 'center';
-    font(700, 28); g.fillStyle = '#3B444E';
-    g.fillText(sj.dayMaster.ko + sj.dayMaster.elName + ' 일간 · 용신 ' + S.EL_NAME[ctx.ys.yongEl] + '(' + S.EL_HANJA[ctx.ys.yongEl] + ') · 2027년 ' + ctx.y27.tenGod + '의 해', cx, ly + 140);
-    font(500, 21); g.fillStyle = '#8A8F96';
+    font(700, 26); g.fillStyle = '#3B444E';
+    g.fillText(sj.dayMaster.ko + sj.dayMaster.elName + ' 일간 · 용신 ' + S.EL_NAME[ctx.ys.yongEl] + '(' + S.EL_HANJA[ctx.ys.yongEl] + ') · 2027년 ' + ctx.y27.tenGod + '의 해', cx, iy + 122);
+    font(500, 20); g.fillStyle = '#8A8F96';
     var dls = wrapLines(g, D.DISCLAIMER, 860);
-    var dy = ly + 184;
-    dls.forEach(function (ln) { g.fillText(ln, cx, dy); dy += 28; });
+    var ddy = iy + 162;
+    dls.forEach(function (ln) { g.fillText(ln, cx, ddy); ddy += 26; });
     return cv;
   }
 
   function openShare() {
     if (!state.ctx) return;
     var ctx = state.ctx;
+    state.share.v3 = ctx.dayV3Sel || ctx.v3;
     state.share.text = shareText(ctx);
     try {
       var cv = drawShareCard(ctx);
@@ -1041,6 +1289,7 @@
     } catch (e) { state.share.dataUrl = ''; }
     $('shareModal').hidden = false;
   }
+
   function closeShare() { $('shareModal').hidden = true; }
 
   function dataUrlToBlob(dataUrl) {
@@ -1096,7 +1345,7 @@
 
   /* ────────────────────────── 이벤트 ────────────────────────── */
   function onDocumentClick(e) {
-    var target = e.target.closest ? e.target.closest('[data-action],[data-tab],[data-cal],[data-leap],[data-gender],[data-color-idx],[data-daeun-idx],[data-month],[data-check-idx],[data-acc],[data-year]') : null;
+    var target = e.target.closest ? e.target.closest('[data-action],[data-tab],[data-cal],[data-leap],[data-gender],[data-color-idx],[data-daeun-idx],[data-month],[data-check-idx],[data-acc],[data-year],[data-day-offset]') : null;
     if (!target) {
       if (e.target && e.target.classList && e.target.classList.contains('modal')) {
         if (e.target.id === 'shareModal') closeShare();
@@ -1105,6 +1354,11 @@
       return;
     }
     if (target.hasAttribute('data-tab')) { state.tab = target.getAttribute('data-tab'); renderTab(state.tab, false); root.scrollTo({ top: 0, behavior: 'auto' }); return; }
+    if (target.hasAttribute('data-day-offset')) {
+      var offv = +target.getAttribute('data-day-offset');
+      if (offv >= -1 && offv <= 6) { state.dayOffset = offv; renderTab('today', false); root.scrollTo({ top: 0, behavior: 'auto' }); }
+      return;
+    }
     if (target.hasAttribute('data-cal')) { state.input.calendar = target.getAttribute('data-cal'); syncOnboardingUI(); return; }
     if (target.hasAttribute('data-leap')) { state.input.leap = target.getAttribute('data-leap') === '1'; syncOnboardingUI(); return; }
     if (target.hasAttribute('data-gender')) { state.input.gender = target.getAttribute('data-gender'); syncOnboardingUI(); return; }
@@ -1125,13 +1379,58 @@
       var ci = +target.getAttribute('data-check-idx');
       state.checks.done[ci] = !state.checks.done[ci];
       saveChecks();
-      renderTab('lucky', false);
       var n = state.checks.done.filter(Boolean).length;
-      if (n === 3) toast('오늘의 개운 체크리스트를 모두 해냈어요!');
+      if (n === 3) {
+        if (stampState() !== 'done') {
+          var dnum = stampToday();
+          renderTab('lucky', false);
+          toast('개운 체크리스트 완료! ' + streakToast(dnum));
+        } else {
+          renderTab('lucky', false);
+          toast('오늘의 개운 체크리스트를 모두 해냈어요!');
+        }
+      } else {
+        renderTab('lucky', false);
+      }
       return;
     }
     var action = target.getAttribute('data-action');
     switch (action) {
+      case 'stamp': {
+        var day = stampToday();
+        if (day == null) { toast('오늘 도장은 이미 찍었어요.'); break; }
+        state.dayOffset = 0;
+        renderTab('today', false);
+        toast(streakToast(day));
+        break;
+      }
+      case 'open-lucky-card': {
+        if (!state.cardOpened) {
+          saveCardOpened();
+          state.cardAnim = true;
+          renderTab('today', false);
+          state.cardAnim = false;
+          toast('오늘의 행운 카드를 열었어요!');
+        }
+        break;
+      }
+      case 'copy-card': {
+        if (!state.selV3) break;
+        var cc = state.selV3.luckyCard;
+        var cardText = '오늘의 행운 한 장 — ‘' + cc.keyword + '’ ' + cc.keywordDesc + ' · 행운 행동: ' + cc.action + ' · 피할 지출: ' + cc.avoid + ' — 재물운 행운아이템';
+        copyText(cardText).then(function (ok) { toast(ok ? '행운 카드 문구를 복사했어요.' : '복사가 되지 않으면 길게 눌러 선택해 주세요.'); });
+        break;
+      }
+      case 'copy-oneline': {
+        var ov = state.selV3 || (state.ctx && state.ctx.v3);
+        copyText(ov ? S.oneLineOf(ov) : '').then(function (ok) { toast(ok ? '1줄 결과 문구를 복사했어요.' : '복사가 되지 않으면 길게 눌러 선택해 주세요.'); });
+        break;
+      }
+      case 'share-oneline': {
+        var sv = state.share.v3 || (state.ctx && state.ctx.v3);
+        copyText(sv ? S.oneLineOf(sv) : '').then(function (ok) { toast(ok ? '1줄 결과 문구를 복사했어요.' : '복사가 되지 않으면 길게 눌러 선택해 주세요.'); });
+        break;
+      }
       case 'open-share': openShare(); break;
       case 'close-share': closeShare(); break;
       case 'share-image': saveShareImage(); break;
@@ -1171,9 +1470,9 @@
         }
         break;
       }
-      case 'guest-return': state.guest = null; renderAll(); break;
+      case 'guest-return': state.guest = null; state.dayOffset = 0; renderAll(); break;
       case 'guest-save':
-        if (state.guest) { state.profile = state.guest; storeSet(KEY_PROFILE, state.profile); state.guest = null; renderAll(); toast('이 사람 정보를 내 정보로 저장했어요.'); }
+        if (state.guest) { state.profile = state.guest; storeSet(KEY_PROFILE, state.profile); state.guest = null; state.dayOffset = 0; renderAll(); toast('이 사람 정보를 내 정보로 저장했어요.'); }
         break;
     }
   }
@@ -1214,6 +1513,8 @@
     populateSelects();
     bindEvents();
     loadChecks(false);
+    loadStreak();
+    loadCardOpened();
     var saved = storeGet(KEY_PROFILE);
     if (saved && typeof saved.y === 'number') {
       var test = S.analyze(saved);

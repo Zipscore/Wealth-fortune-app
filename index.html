@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#FAF8F4" />
 <title>재물운 행운아이템 — 60갑자 사주·용신·대운·10년 재물운</title>
-<meta name="description" content="생년월일만 넣으면 오늘의 재물운 점수, 60갑자 일주 심층 풀이, 신강·신약과 용신·희신·기신, 10년 대운과 향후 10년 세운, 어울리는 직업·사는 환경·귀인, 행운 컬러·아이템까지 한 번에 보여 드려요." />
+<meta name="description" content="생년월일만 넣으면 매일 달라지는 오늘의 재물운·종합·애정·건강·직장 운세, 7일 흐름, 연속 출석 도장과 오늘의 행운 한 장 뽑기, 60갑자 일주 심층 풀이, 신강·신약과 용신, 10년 대운과 세운, 행운 컬러·아이템까지 한 번에 보여 드려요." />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -44,9 +44,9 @@
         <div class="intro__mark" aria-hidden="true">
           <svg viewBox="0 0 120 120" width="92" height="92"><defs><radialGradient id="gIntro" cx="35%" cy="30%" r="80%"><stop offset="0%" stop-color="#F3D9A4"/><stop offset="100%" stop-color="#C98B45"/></radialGradient></defs><circle cx="60" cy="60" r="56" fill="#FFF8EC" stroke="#EAD4AE" stroke-width="2"/><circle cx="60" cy="60" r="42" fill="url(#gIntro)"/><circle cx="60" cy="60" r="34" fill="none" stroke="#8A5A22" stroke-opacity=".45" stroke-width="2.4"/><rect x="46" y="46" width="28" height="28" rx="4" fill="#FFF8EC" stroke="#8A5A22" stroke-width="2.4"/><circle cx="60" cy="60" r="4.6" fill="#8A5A22"/><path d="M60 8v8M60 104v8M8 60h8M104 60h8" stroke="#C2703D" stroke-width="3" stroke-linecap="round"/></svg>
         </div>
-        <p class="intro__eyebrow">생년월일 하나면 충분해요</p>
-        <h1 class="intro__title">오늘의 재물운,<br/>사주 속 재물 그릇까지</h1>
-        <p class="intro__desc">오늘의 재물운 점수와 60갑자 일주 심층 풀이, 신강·신약과 용신, 10년 대운·세운, 어울리는 직업과 사는 환경, 행운 아이템까지 한 번에 보여 드려요.</p>
+        <p class="intro__eyebrow">생년월일 하나면 매일이 달라져요</p>
+        <h1 class="intro__title">오늘의 재물운,<br/>매일 오는 운세와 사주 그릇까지</h1>
+        <p class="intro__desc">매일 달라지는 재물운·종합·애정·건강·직장 운세, 7일 흐름과 연속 출석 도장, 하루 1회 ‘오늘의 행운 한 장’ 뽑기. 60갑자 일주 심층 풀이와 10년 대운·행운 아이템까지 한 번에 보여 드려요.</p>
       </div>
 
       <form class="form-card" id="profileForm" novalidate>
@@ -106,9 +106,10 @@
       </form>
 
       <ul class="feature-list" aria-label="제공 내용">
-        <li><span class="feature-list__no">1</span><div><strong>오늘의 재물운</strong><span>점수·한 줄 총평·명리 근거·시간대별 타이밍·하면 좋은 일</span></div></li>
-        <li><span class="feature-list__no">2</span><div><strong>60갑자 사주 심층 풀이</strong><span>사주팔자·신강·신약·용신·격국·돈 버는 방식·직업·대운 로드맵</span></div></li>
-        <li><span class="feature-list__no">3</span><div><strong>행운 처방과 미래 10년</strong><span>행운 컬러·아이템·사는 환경과 풍수·귀인 띠·2027~2036 세운</span></div></li>
+        <li><span class="feature-list__no">1</span><div><strong>매일 오는 오늘의 운세</strong><span>재물운 게이지 + 종합·애정·건강·직장 4대 운세, 어제·오늘·내일과 7일 흐름</span></div></li>
+        <li><span class="feature-list__no">2</span><div><strong>매일 복 기운 모으기</strong><span>연속 출석 도장 스트릭과 하루 1회 ‘오늘의 행운 한 장’ 뽑기</span></div></li>
+        <li><span class="feature-list__no">3</span><div><strong>60갑자 사주 심층 풀이</strong><span>사주팔자·신강·신약·용신·격국·돈 버는 방식·직업·대운 로드맵</span></div></li>
+        <li><span class="feature-list__no">4</span><div><strong>행운 처방과 미래 10년</strong><span>행운 컬러·아이템·풍수·귀인 띠·2027~2036 세운·공유 카드</span></div></li>
       </ul>
     </section>
 
@@ -156,7 +157,8 @@
       <p class="share-hint">이미지를 길게 눌러 저장하거나, 아래 버튼으로 바로 저장해 보세요.</p>
       <div class="share-actions">
         <button type="button" class="btn btn--primary" data-action="share-image">이미지로 저장·공유</button>
-        <button type="button" class="btn btn--ghost" data-action="share-text">텍스트 복사</button>
+        <button type="button" class="btn btn--outline" data-action="share-oneline">1줄 문구 복사</button>
+        <button type="button" class="btn btn--ghost" data-action="share-text">전체 텍스트 복사</button>
       </div>
     </div>
   </div>
@@ -186,6 +188,7 @@
 <script src="data.js"></script>
 <script src="data_60.js"></script>
 <script src="data_v2.js"></script>
+<script src="data_v3.js"></script>
 <script src="saju.js"></script>
 <script src="app.js"></script>
 </body>

@@ -955,6 +955,148 @@ const LUNAR_BASE_YEAR = 1900;
     return { animals: animals, types: types, cautionDeal: caut, giEl: ys.giEl };
   }
 
+  /* ═════════════════════ v3.0 매일 리텐션 엔진 ═════════════════════ */
+  function addDaysYMD(ymd, delta) {
+    var y = +ymd.slice(0, 4), m = +ymd.slice(4, 6), d = +ymd.slice(6, 8);
+    var dt = new Date(Date.UTC(y, m - 1, d + delta));
+    return '' + dt.getUTCFullYear() + pad2(dt.getUTCMonth() + 1) + pad2(dt.getUTCDate());
+  }
+  function shortWeekday(y, m, d) {
+    return ['일', '월', '화', '수', '목', '금', '토'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  }
+  function cardTierOf(score) {
+    var DV3 = root.WF.DataV3 || {};
+    var CT = DV3.CARD_TIERS || {};
+    if (score >= 72) return CT.high || { key: 'high', label: '흐름이 좋아요' };
+    if (score >= 50) return CT.mid || { key: 'mid', label: '무난해요' };
+    return CT.low || { key: 'low', label: '한 박자 쉬어요' };
+  }
+  /* 오늘 일진(천간·지지)과 내 원국(연·월·일·시)의 합·충 */
+  function interactionsOf(sajuLite, dayGanji) {
+    var stemHap = false, branchHap = false, branchChung = false;
+    (sajuLite.list || []).forEach(function (p) {
+      if (p.stem !== dayGanji.stem && Math.abs(p.stem - dayGanji.stem) === 5) stemHap = true;
+      if (p.branch !== dayGanji.branch) {
+        if ((p.branch + dayGanji.branch) % 12 === 1) branchHap = true;
+        if (Math.abs(p.branch - dayGanji.branch) === 6) branchChung = true;
+      }
+    });
+    return { stemHap: stemHap, branchHap: branchHap, branchChung: branchChung };
+  }
+
+  /* 오늘의 행운 한 장 — 날짜·생일 시드 고정 (하루 1회 뽑기 카드) */
+  function luckyCardOf(sajuLite, ymd) {
+    var DV3 = root.WF.DataV3 || {};
+    var t = todayOf(ymd);
+    var stT = strength(sajuLite);
+    var ysT = yongsin(sajuLite, stT);
+    var el = t.stemEl;
+    var toneKey = el === ysT.yongEl ? 'yong' : (el === ysT.heeEl ? 'hee' : (el === ysT.giEl ? 'gi' : 'other'));
+    var T = (DV3.TONE && DV3.TONE[toneKey]) || { key: toneKey, label: '', badge: '', line: '' };
+    var deck = (DV3.LUCKY_CARDS && DV3.LUCKY_CARDS[el]) || { keywords: [{ word: '', desc: '' }], actions: [''], avoids: [''] };
+    var rng = makeRng(sajuLite.solar.ymd + '|v3card|' + ymd);
+    var k = deck.keywords[Math.floor(rng() * deck.keywords.length) % deck.keywords.length];
+    var a = deck.actions[Math.floor(rng() * deck.actions.length) % deck.actions.length];
+    var v = deck.avoids[Math.floor(rng() * deck.avoids.length) % deck.avoids.length];
+    return {
+      ymd: ymd, element: el, elementName: EL_NAME[el], elementHanja: EL_HANJA[el],
+      tone: toneKey, toneLabel: T.label, toneBadge: T.badge, toneLine: T.line,
+      keyword: k.word, keywordDesc: k.desc, action: a, avoid: v,
+      dateText: t.y + '년 ' + t.m + '월 ' + t.d + '일 ' + weekdayKo(t.y, t.m, t.d),
+      ganjiHanja: t.ganjiHanja, ganjiKo: t.ganjiKo
+    };
+  }
+
+  /* v3: 하루치 4대 운세 카드(종합·애정·건강·직장) + 재물운 게이지(기존 점수 보존) */
+  function dayV3(sajuLite, ymd) {
+    var DV3 = root.WF.DataV3 || {};
+    var f = todayFortune(sajuLite, ymd);
+    var t = f.today;
+    var stT = strength(sajuLite);
+    var ysT = yongsin(sajuLite, stT);
+    var lacking = sajuLite.elements.lacking, excess = sajuLite.elements.excess;
+    var tgS = f.todayTG, tgB = f.todayBranchTG;
+    var gS = groupOfTG(tgS), gB = groupOfTG(tgB);
+    var ix = interactionsOf(sajuLite, t.day);
+    function elBonus(el) {
+      if (el === ysT.yongEl) return 8;
+      if (el === ysT.heeEl) return 5;
+      if (el === ysT.giEl) return -7;
+      return 0;
+    }
+    var ebS = elBonus(t.stemEl), ebB = elBonus(t.branchEl);
+    /* 애정·대인운: 내 배우자 성(남=재성 기운, 여=관성 기운)이 일진에 들어오면 + */
+    var loveEl = sajuLite.gender === 'female' ? ysT.officerEl : ysT.wealthEl;
+    var loveStar = 0;
+    if (t.stemEl === loveEl) loveStar += 5;
+    if (t.branchEl === loveEl) loveStar += 3;
+    var W = {
+      love: { '비겁': 3, '식상': 6, '재성': 4, '관성': 1, '인성': 6 },
+      health: { '비겁': 3, '식상': 2, '재성': -1, '관성': -3, '인성': 5 },
+      work: { '비겁': -1, '식상': 6, '재성': 5, '관성': 6, '인성': 5 }
+    };
+    function noiseOf(key) {
+      return randInt(makeRng(sajuLite.solar.ymd + '|v3|' + ymd + '|' + key), -9, 9);
+    }
+    var loveRaw = 56 + W.love[gS] + W.love[gB] * 0.6 + (ebS + ebB * 0.6) * 0.7 + loveStar +
+      (ix.stemHap ? 4 : 0) + (ix.branchHap ? 6 : 0) - (ix.branchChung ? 7 : 0);
+    var healthRaw = 56 + W.health[gS] + W.health[gB] * 0.6 + (ebS + ebB * 0.6) * 0.6 +
+      (t.stemEl === excess ? -5 : 0) + (t.stemEl === lacking ? 5 : 0) +
+      (t.branchEl === excess ? -3 : 0) + (t.branchEl === lacking ? 4 : 0) +
+      (ix.branchHap ? 3 : 0) - (ix.branchChung ? 8 : 0);
+    var workRaw = 56 + W.work[gS] + W.work[gB] * 0.6 + (ebS + ebB * 0.6) * 0.8 +
+      (ix.stemHap ? 3 : 0) + (ix.branchHap ? 5 : 0) - (ix.branchChung ? 6 : 0);
+    var love = clamp(Math.round(loveRaw + noiseOf('love')), 20, 97);
+    var health = clamp(Math.round(healthRaw + noiseOf('health')), 20, 97);
+    var work = clamp(Math.round(workRaw + noiseOf('work')), 20, 97);
+    var wealth = f.score;
+    var overall = clamp(Math.round(wealth * 0.35 + love * 0.2 + health * 0.2 + work * 0.25), 20, 97);
+    var scores = { overall: overall, love: love, health: health, work: work };
+    var cards = (DV3.CARD_META || []).map(function (m) {
+      var sc = scores[m.key];
+      var tier = cardTierOf(sc);
+      var pool = (DV3.ADVICE && DV3.ADVICE[m.key] && DV3.ADVICE[m.key][tier.key]) || [''];
+      var rngA = makeRng(sajuLite.solar.ymd + '|v3adv|' + ymd + '|' + m.key);
+      var line = pool[Math.floor(rngA() * pool.length) % pool.length];
+      return { key: m.key, label: m.label, short: m.short, sub: m.sub, score: sc, tierKey: tier.key, tierLabel: tier.label, line: line };
+    });
+    var byKey = {};
+    cards.forEach(function (c) { byKey[c.key] = c; });
+    return {
+      ymd: ymd, fortune: f, cards: cards, byKey: byKey, interactions: ix,
+      luckyCard: luckyCardOf(sajuLite, ymd)
+    };
+  }
+
+  /* 향후 7일 미니 재물운 스트립 (오늘부터 6일 뒤까지) */
+  function weekStrip(sajuLite, todayYMD) {
+    var days = [], bestIdx = 0, worstIdx = 0;
+    for (var i = 0; i < 7; i++) {
+      var ymd = addDaysYMD(todayYMD, i);
+      var f = todayFortune(sajuLite, ymd);
+      var t = f.today;
+      days.push({
+        offset: i, ymd: ymd, y: t.y, m: t.m, d: t.d,
+        wd: shortWeekday(t.y, t.m, t.d), wdKo: f.weekday,
+        ganjiHanja: t.ganjiHanja, ganjiKo: t.ganjiKo,
+        score: f.score, tierKey: f.tier.key, tierLabel: f.tier.label
+      });
+      if (f.score > days[bestIdx].score) bestIdx = i;
+      if (f.score < days[worstIdx].score) worstIdx = i;
+    }
+    return { days: days, bestIdx: bestIdx, worstIdx: worstIdx, best: days[bestIdx], worst: days[worstIdx] };
+  }
+
+  /* 스레드·카톡 공유용 담백한 1줄 결과 문구 */
+  function oneLineOf(v3) {
+    var f = v3.fortune, c = v3.byKey || {}, k = v3.luckyCard || {};
+    var t = f.today;
+    return t.m + '/' + t.d + '(' + shortWeekday(t.y, t.m, t.d) + ') ' + t.ganjiHanja + '일 · 재물운 ' + f.score + '점(' + f.tier.label + ')' +
+      ' · 종합 ' + (c.overall ? c.overall.score : '-') + ' · 애정 ' + (c.love ? c.love.score : '-') +
+      ' · 건강 ' + (c.health ? c.health.score : '-') + ' · 직장 ' + (c.work ? c.work.score : '-') +
+      (k.keyword ? ' | 오늘의 키워드 ‘' + k.keyword + '’' : '') + ' — 재물운 행운아이템';
+  }
+
   /* ---------- 오늘(KST) 날짜 문자열 ---------- */
   function kstTodayYMD(now) {
     var d = now ? new Date(now.getTime() + KST) : new Date(Date.now() + KST);
@@ -975,6 +1117,8 @@ const LUNAR_BASE_YEAR = 1900;
     kstTodayYMD: kstTodayYMD, prettyYMD: prettyYMD, weekdayKo: weekdayKo,
     strength: strength, yongsin: yongsin, wealthPattern: wealthPattern, seun: seun,
     jobProfile: jobProfile, environment: environment, noble: noble, tgPoints: tgPoints, climateOf: climateOf,
+    addDaysYMD: addDaysYMD, shortWeekday: shortWeekday, cardTierOf: cardTierOf, interactionsOf: interactionsOf,
+    luckyCardOf: luckyCardOf, dayV3: dayV3, weekStrip: weekStrip, oneLineOf: oneLineOf,
     _hash: makeRng
   };
 })(typeof window !== 'undefined' ? window : globalThis);
